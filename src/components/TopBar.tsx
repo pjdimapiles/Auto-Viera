@@ -51,7 +51,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <img
               src={siteLogoUrl}
               alt={`${siteName} logo`}
-              className="h-8 w-8 sm:h-9 sm:w-9 rounded object-contain shrink-0"
+              className="h-10 sm:h-12 w-auto max-w-[180px] sm:max-w-[240px] rounded object-contain shrink-0"
             />
           )}
           <span>{siteName}</span>

@@ -186,6 +186,70 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
           </div>
         </div>
 
+        {/* Instant Auto-Matched Comparison Bar (Visible immediately on open) */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-2.5 sm:px-7 text-xs"
+          style={{
+            backgroundColor: 'var(--bg-surface-alt)',
+            borderColor: 'var(--border-color)',
+          }}
+        >
+          {autoSuggestions.length > 0 ? (
+            <>
+              <div className="flex items-center gap-2 min-w-0">
+                <Scale className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+                  <strong>{autoSuggestions.length} Automatic Match{autoSuggestions.length > 1 ? 'es' : ''}:</strong>{' '}
+                  {autoSuggestions.map((s) => `${s.vehicle.year} ${s.vehicle.make} ${s.vehicle.model}`).join(' · ')}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    document.getElementById('auto-similar-strip')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="border px-2.5 py-1 font-medium cursor-pointer hover:opacity-85"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-primary)',
+                    borderRadius: 'var(--radius-btn)',
+                  }}
+                >
+                  View Matches Below ↓
+                </button>
+                {onCompareVehicles && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onCompareVehicles([
+                        vehicle,
+                        ...autoSuggestions.slice(0, 2).map((s) => s.vehicle),
+                      ])
+                    }
+                    className="px-2.5 py-1 font-semibold cursor-pointer hover:opacity-90"
+                    style={{
+                      backgroundColor: 'var(--accent)',
+                      color: 'var(--accent-fg)',
+                      borderRadius: 'var(--radius-btn)',
+                    }}
+                  >
+                    Compare Top {Math.min(3, 1 + autoSuggestions.length)} Now
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="flex items-center gap-2" style={{ color: 'var(--text-muted)' }}>
+              <Scale className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                Automatic Comparison Suggestions active — add 1 more active vehicle (or keep Demo Cars enabled) to see matching {vehicle.make} {vehicle.model} comparisons.
+              </span>
+            </div>
+          )}
+        </div>
+
         {/* Main 2-Column Content */}
         <div className="grid grid-cols-1 gap-8 p-5 sm:p-7 lg:grid-cols-12">
           {/* Left Column: Media (Auto-Carousel + 360° Video) & Description */}
@@ -645,14 +709,25 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
         </div>
 
         {/* Automatic Same Make & Model / Similar Cars Comparison Strip */}
-        {autoSuggestions.length > 0 && (
-          <section
-            className="border-t px-5 py-6 sm:px-7 space-y-4"
-            style={{
-              backgroundColor: 'var(--bg-surface-alt)',
-              borderColor: 'var(--border-color)',
-            }}
-          >
+        <section
+          id="auto-similar-strip"
+          className="border-t px-5 py-6 sm:px-7 space-y-4"
+          style={{
+            backgroundColor: 'var(--bg-surface-alt)',
+            borderColor: 'var(--border-color)',
+          }}
+        >
+          {autoSuggestions.length === 0 ? (
+            <div className="text-xs space-y-1" style={{ color: 'var(--text-muted)' }}>
+              <h3 className="font-display text-base" style={{ color: 'var(--text-primary)' }}>
+                Similar {vehicle.make} {vehicle.model} &amp; Matching Vehicles
+              </h3>
+              <p>
+                Only 1 vehicle listing is currently active on the site. Add at least 1 more listing or re-enable Demo Cars in Admin Console to display automatic Make &amp; Model comparisons here.
+              </p>
+            </div>
+          ) : (
+            <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-display text-lg" style={{ color: 'var(--text-primary)' }}>
@@ -803,8 +878,9 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
                 );
               })}
             </div>
-          </section>
-        )}
+            </>
+          )}
+        </section>
       </div>
 
       <PaymentPortalModal
@@ -812,7 +888,7 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
         onClose={() => setDepositModalOpen(false)}
         purpose="vehicle_deposit"
         title={`Reserve ${vehicle.title}`}
-        subtitle={`${depositPct}% Refundable Reservation Deposit · Wise.com Primary + PayPal Fallback`}
+        subtitle={`${depositPct}% Refundable Reservation Deposit · Universal Checkout (Cards, Wise, PayPal & Bank QR)`}
         estimatedAmountUsd={
           activePrice > 0 ? Math.max(250, Math.round((activePrice * depositPct) / 100)) : 500
         }

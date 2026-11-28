@@ -157,8 +157,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [feeSavedMsg, setFeeSavedMsg] = useState('');
   const [feeSaving, setFeeSaving] = useState(false);
 
-  // Payment Gateway (Wise Primary + PayPal Fallback) state
+  // Payment Gateway Hub (Universal Link, Wise, PayPal, Direct Bank/QR) state
   const [paymentConfigDraft, setPaymentConfigDraft] = useState<PaymentGatewayConfig>({
+    universalEnabled: false,
+    universalProviderName: 'Card / Apple Pay / Google Pay (Universal Link)',
+    universalMonthlyUrl: '',
+    universalAnnualUrl: '',
+    universalDefaultUrl: '',
     wiseEnabled: true,
     wiseAccountHolder: 'AutoGrid Marketplace Owner',
     wiseEmail: feeConfig.adminNotificationEmail || 'pj.dimapiles@gmail.com',
@@ -169,9 +174,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     paypalEnabled: true,
     paypalEmail: feeConfig.adminNotificationEmail || 'pj.dimapiles@gmail.com',
     paypalMeHandle: '',
+    bankQrEnabled: false,
+    bankAccountDetails: '',
+    bankQrImageUrl: '',
     depositPct: 5,
     updatedAt: '',
   });
+  const [bankQrBusy, setBankQrBusy] = useState(false);
   const [payments, setPayments] = useState<PaymentTransaction[]>([]);
   const [paymentSaving, setPaymentSaving] = useState(false);
   const [paymentSavedMsg, setPaymentSavedMsg] = useState('');
@@ -389,9 +398,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         else setFaviconDraft(dataUrl);
       } else {
         const result = await optimizeUploadedImage(file, {
-          maxWidth: target === 'logo' ? 480 : 128,
-          maxHeight: target === 'logo' ? 480 : 128,
-          targetMaxBytes: target === 'logo' ? 220 * 1024 : 96 * 1024,
+          maxWidth: target === 'logo' ? 800 : 128,
+          maxHeight: target === 'logo' ? 280 : 128,
+          targetMaxBytes: target === 'logo' ? 280 * 1024 : 96 * 1024,
         });
         if (target === 'logo') setSiteLogoDraft(result.dataUrl);
         else setFaviconDraft(result.dataUrl);
@@ -522,11 +531,31 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         return;
       }
       setPaymentConfigDraft(data.paymentConfig);
-      setPaymentSavedMsg('Wise.com primary & PayPal fallback settings saved globally.');
+      setPaymentSavedMsg('Universal payment hub settings (Cards, Wise, PayPal, Bank QR) saved globally.');
     } catch {
       setPaymentErrorMsg('Network error saving payment gateway settings.');
     } finally {
       setPaymentSaving(false);
+    }
+  };
+
+  const handleBankQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBankQrBusy(true);
+    setPaymentErrorMsg('');
+    try {
+      const result = await optimizeUploadedImage(file, {
+        maxWidth: 640,
+        maxHeight: 640,
+        targetMaxBytes: 220 * 1024,
+      });
+      setPaymentConfigDraft((prev) => ({ ...prev, bankQrImageUrl: result.dataUrl, bankQrEnabled: true }));
+    } catch (err) {
+      setPaymentErrorMsg(err instanceof Error ? err.message : 'Could not process QR image.');
+    } finally {
+      setBankQrBusy(false);
     }
   };
 
@@ -1045,12 +1074,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         <img
                           src={siteLogoDraft}
                           alt="Top-left logo preview"
-                          className="h-12 w-12 rounded object-contain border bg-white p-1 shrink-0"
+                          className="h-12 w-auto max-w-[180px] rounded object-contain border bg-white p-1 shrink-0"
                           style={{ borderColor: 'var(--border-color)' }}
                         />
                       ) : (
                         <div
-                          className="flex h-12 w-12 shrink-0 items-center justify-center rounded border text-[10px]"
+                          className="flex h-12 px-3 shrink-0 items-center justify-center rounded border text-[10px]"
                           style={{ borderColor: 'var(--border-color)', color: 'var(--text-muted)' }}
                         >
                           No Logo
@@ -1088,6 +1117,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         borderRadius: 'var(--radius-btn)',
                       }}
                     />
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Recommended: <strong>400×100 px</strong> (horizontal logo) or <strong>256×256 px</strong> (square icon), transparent PNG/WebP/SVG.
+                    </p>
                   </div>
 
                   {/* Browser Favicon Box */}
@@ -1161,6 +1193,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         borderRadius: 'var(--radius-btn)',
                       }}
                     />
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Recommended: <strong>64×64 px</strong> or <strong>128×128 px</strong> square PNG, SVG, or .ico.
+                    </p>
                   </div>
                 </div>
 
@@ -1442,6 +1477,118 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 )}
 
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                  {/* Universal Card / Apple Pay / Google Pay Checkout Link Box */}
+                  <div
+                    className="border p-5 space-y-4 lg:col-span-2"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-alt)',
+                      borderColor: 'var(--accent)',
+                      borderRadius: 'var(--radius-card)',
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-display text-base" style={{ color: 'var(--text-primary)' }}>
+                          0. Universal Card &amp; Global Wallet Checkout (Simplest Global Option)
+                        </span>
+                        <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          Paste Payment Links from <strong>Lemon Squeezy</strong>, <strong>Paddle</strong>, <strong>Stripe Payment Links</strong>, <strong>PayMongo</strong>, or <strong>HitPay</strong> to accept Visa, Mastercard, Apple Pay, Google Pay &amp; local wallets worldwide—even on GoDaddy static hosting.
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(paymentConfigDraft.universalEnabled)}
+                          onChange={(e) =>
+                            setPaymentConfigDraft({ ...paymentConfigDraft, universalEnabled: e.target.checked })
+                          }
+                          className="h-4 w-4"
+                          style={{ accentColor: 'var(--accent)' }}
+                        />
+                        <span>Enabled (Primary)</span>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                          Checkout Button Label
+                        </label>
+                        <input
+                          type="text"
+                          value={paymentConfigDraft.universalProviderName || ''}
+                          onChange={(e) =>
+                            setPaymentConfigDraft({ ...paymentConfigDraft, universalProviderName: e.target.value })
+                          }
+                          placeholder="Card / Apple Pay / Google Pay"
+                          className="w-full border px-3 py-2 text-sm"
+                          style={{
+                            backgroundColor: 'var(--bg-canvas)',
+                            borderColor: 'var(--border-color)',
+                            borderRadius: 'var(--radius-btn)',
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                          General Checkout / Deposit / Boost Link
+                        </label>
+                        <input
+                          type="url"
+                          value={paymentConfigDraft.universalDefaultUrl || ''}
+                          onChange={(e) =>
+                            setPaymentConfigDraft({ ...paymentConfigDraft, universalDefaultUrl: e.target.value })
+                          }
+                          placeholder="https://yourstore.lemonsqueezy.com/checkout/... or https://buy.stripe.com/..."
+                          className="w-full border px-3 py-2 text-sm"
+                          style={{
+                            backgroundColor: 'var(--bg-canvas)',
+                            borderColor: 'var(--border-color)',
+                            borderRadius: 'var(--radius-btn)',
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                          Monthly Plan Checkout Link (Optional)
+                        </label>
+                        <input
+                          type="url"
+                          value={paymentConfigDraft.universalMonthlyUrl || ''}
+                          onChange={(e) =>
+                            setPaymentConfigDraft({ ...paymentConfigDraft, universalMonthlyUrl: e.target.value })
+                          }
+                          placeholder="https://... (overrides General Link for Monthly Plan)"
+                          className="w-full border px-3 py-2 text-sm"
+                          style={{
+                            backgroundColor: 'var(--bg-canvas)',
+                            borderColor: 'var(--border-color)',
+                            borderRadius: 'var(--radius-btn)',
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                          Annual Plan Checkout Link (Optional)
+                        </label>
+                        <input
+                          type="url"
+                          value={paymentConfigDraft.universalAnnualUrl || ''}
+                          onChange={(e) =>
+                            setPaymentConfigDraft({ ...paymentConfigDraft, universalAnnualUrl: e.target.value })
+                          }
+                          placeholder="https://... (overrides General Link for Annual Plan)"
+                          className="w-full border px-3 py-2 text-sm"
+                          style={{
+                            backgroundColor: 'var(--bg-canvas)',
+                            borderColor: 'var(--border-color)',
+                            borderRadius: 'var(--radius-btn)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Wise.com Primary Box */}
                   <div
                     className="border p-5 space-y-4"
@@ -1669,6 +1816,115 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       <code>PAYPAL_CLIENT_ID</code> and <code>PAYPAL_CLIENT_SECRET</code> in your server environment. Otherwise, your PayPal Email / PayPal.me link works immediately with zero extra keys.
                     </p>
                   </div>
+
+                  {/* Direct Bank / BDO / GCash / QRPh Upload Box */}
+                  <div
+                    className="border p-5 space-y-4 lg:col-span-2"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-alt)',
+                      borderColor: 'var(--border-color)',
+                      borderRadius: 'var(--radius-card)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-display text-base" style={{ color: 'var(--text-primary)' }}>
+                          3. Direct Bank Transfer / Philippine BDO / GCash / QRPh
+                        </span>
+                        <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          Display your bank account number (e.g., BDO Savings/Checking, SWIFT/Wire) and/or upload a QRPh / GCash / Wise QR code for instant zero-API transfers.
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(paymentConfigDraft.bankQrEnabled)}
+                          onChange={(e) =>
+                            setPaymentConfigDraft({ ...paymentConfigDraft, bankQrEnabled: e.target.checked })
+                          }
+                          className="h-4 w-4"
+                          style={{ accentColor: 'var(--accent)' }}
+                        />
+                        <span>Enabled</span>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                          Bank / E-Wallet Account Details
+                        </label>
+                        <textarea
+                          rows={4}
+                          value={paymentConfigDraft.bankAccountDetails || ''}
+                          onChange={(e) =>
+                            setPaymentConfigDraft({ ...paymentConfigDraft, bankAccountDetails: e.target.value })
+                          }
+                          placeholder={'Bank: BDO Unibank\nAccount Name: ...\nAccount Number: ...\nSWIFT: BNORPHMM'}
+                          className="w-full border px-3 py-2 text-xs font-mono"
+                          style={{
+                            backgroundColor: 'var(--bg-canvas)',
+                            borderColor: 'var(--border-color)',
+                            borderRadius: 'var(--radius-btn)',
+                          }}
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="block text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                            Payment QR Code Image (BDO QRPh / GCash / Maya / Wise)
+                          </label>
+                          {paymentConfigDraft.bankQrImageUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPaymentConfigDraft({ ...paymentConfigDraft, bankQrImageUrl: '' })
+                              }
+                              className="text-[11px] text-red-600 underline cursor-pointer"
+                            >
+                              Remove QR
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {paymentConfigDraft.bankQrImageUrl ? (
+                            <img
+                              src={paymentConfigDraft.bankQrImageUrl}
+                              alt="Bank QR Preview"
+                              className="h-20 w-20 rounded border bg-white object-contain p-1"
+                              style={{ borderColor: 'var(--border-color)' }}
+                            />
+                          ) : (
+                            <div
+                              className="flex h-20 w-20 items-center justify-center rounded border text-[10px]"
+                              style={{ borderColor: 'var(--border-color)', color: 'var(--text-muted)' }}
+                            >
+                              No QR
+                            </div>
+                          )}
+                          <label
+                            className="inline-flex items-center gap-1.5 border px-3 py-2 text-xs font-medium cursor-pointer"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor: 'var(--border-color)',
+                              borderRadius: 'var(--radius-btn)',
+                            }}
+                          >
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>{bankQrBusy ? 'Processing...' : 'Upload QR Image'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              disabled={bankQrBusy}
+                              onChange={(e) => void handleBankQrUpload(e)}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <button
@@ -1682,7 +1938,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   }}
                 >
                   <Save className="h-4 w-4" />
-                  <span>{paymentSaving ? 'Saving Payment Settings...' : 'Save Wise & PayPal Settings'}</span>
+                  <span>{paymentSaving ? 'Saving Payment Settings...' : 'Save All Payment Methods'}</span>
                 </button>
               </form>
 

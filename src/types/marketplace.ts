@@ -310,7 +310,7 @@ export interface BotChallengeProof {
   honeypot: string;
 }
 
-export type PaymentGateway = 'wise' | 'paypal';
+export type PaymentGateway = 'universal_link' | 'wise' | 'paypal' | 'bank_qr';
 
 export type PaymentPurpose =
   | 'membership_monthly'
@@ -326,6 +326,11 @@ export type PaymentStatus =
   | 'Refunded';
 
 export interface PaymentGatewayConfig {
+  universalEnabled?: boolean;
+  universalProviderName?: string;
+  universalMonthlyUrl?: string;
+  universalAnnualUrl?: string;
+  universalDefaultUrl?: string;
   wiseEnabled: boolean;
   wiseAccountHolder: string;
   wiseEmail: string;
@@ -335,6 +340,9 @@ export interface PaymentGatewayConfig {
   paypalEnabled: boolean;
   paypalEmail: string;
   paypalMeHandle: string;
+  bankQrEnabled?: boolean;
+  bankAccountDetails?: string;
+  bankQrImageUrl?: string;
   depositPct: number;
   updatedAt: string;
 }

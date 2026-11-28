@@ -1,23 +1,30 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRightLeft,
   Check,
   CheckCircle2,
   Copy,
   CreditCard,
   ExternalLink,
+  Globe,
   Landmark,
+  QrCode,
   ShieldCheck,
   X,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { formatConvertedPrice } from '../data/initialData';
 import {
   CurrencyCode,
+  PaymentGateway,
   PaymentGatewayConfig,
   PaymentPurpose,
   PaymentTransaction,
 } from '../types/marketplace';
-import { sanitizeHttpUrl } from '../utils/paymentPortal';
+import {
+  getAvailablePaymentMethods,
+  sanitizeHttpUrl,
+  sanitizeImageOrHttpUrl,
+} from '../utils/paymentPortal';
 
 interface PaymentPortalModalProps {
   isOpen: boolean;
@@ -34,6 +41,13 @@ interface PaymentPortalModalProps {
   exchangeRates: Record<CurrencyCode, number>;
 }
 
+const GATEWAY_LABELS: Record<PaymentGateway, string> = {
+  universal_link: 'Card / Apple Pay / Google Pay',
+  wise: 'Wise.com',
+  paypal: 'PayPal',
+  bank_qr: 'Direct Bank / QR',
+};
+
 export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
   isOpen,
   onClose,
@@ -49,12 +63,13 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
   exchangeRates,
 }) => {
   const [config, setConfig] = useState<PaymentGatewayConfig | null>(null);
+  const [selectedGateway, setSelectedGateway] = useState<PaymentGateway>('wise');
   const [payerName, setPayerName] = useState(defaultName);
   const [payerEmail, setPayerEmail] = useState(defaultEmail);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [payment, setPayment] = useState<PaymentTransaction | null>(null);
-  const [fallbackAvailable, setFallbackAvailable] = useState(true);
+  const [qrDataUrl, setQrDataUrl] = useState('');
   const [copiedRef, setCopiedRef] = useState(false);
   const [txNote, setTxNote] = useState('');
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -65,6 +80,7 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
     setPayerName(defaultName);
     setPayerEmail(defaultEmail);
     setPayment(null);
+    setQrDataUrl('');
     setErrorMsg('');
     setTxNote('');
     setConfirmedDone(false);
@@ -72,16 +88,60 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
     fetch('/api/payments/config')
       .then((r) => r.json())
       .then((d: { config?: PaymentGatewayConfig }) => {
-        if (d.config) setConfig(d.config);
+        if (d.config) {
+          setConfig(d.config);
+          const avail = getAvailablePaymentMethods(d.config, purpose);
+          if (avail.universal_link) setSelectedGateway('universal_link');
+          else if (avail.wise) setSelectedGateway('wise');
+          else if (avail.paypal) setSelectedGateway('paypal');
+          else if (avail.bank_qr) setSelectedGateway('bank_qr');
+        }
       })
       .catch(() => {
         // ignore
       });
   }, [isOpen, defaultName, defaultEmail, purpose, vehicleId]);
 
+  useEffect(() => {
+    const href = payment ? sanitizeHttpUrl(payment.checkoutUrl) : '';
+    if (!href) {
+      setQrDataUrl('');
+      return;
+    }
+    let cancelled = false;
+    QRCode.toDataURL(href, { width: 180, margin: 1 })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [payment?.checkoutUrl]);
+
+  const availableMethods = useMemo(() => {
+    if (!config) {
+      return {
+        universal_link: false,
+        wise: true,
+        paypal: true,
+        bank_qr: false,
+      };
+    }
+    return getAvailablePaymentMethods(config, purpose);
+  }, [config, purpose]);
+
+  const enabledMethodList = useMemo(() => {
+    const order: PaymentGateway[] = ['universal_link', 'wise', 'paypal', 'bank_qr'];
+    const filtered = order.filter((g) => availableMethods[g]);
+    return filtered.length > 0 ? filtered : (['wise'] as PaymentGateway[]);
+  }, [availableMethods]);
+
   if (!isOpen) return null;
 
-  const createCheckout = async (preferFallback = false, fallbackReason?: string) => {
+  const createCheckout = async (chosenGateway: PaymentGateway, fallbackReason?: string) => {
     setErrorMsg('');
     setBusy(true);
     try {
@@ -96,14 +156,14 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
           payerName: payerName.trim(),
           payerEmail: payerEmail.trim(),
           vehicleId,
-          preferFallback,
+          preferredGateway: chosenGateway,
+          preferFallback: chosenGateway === 'paypal',
           fallbackReason,
         }),
       });
       const data = (await res.json()) as {
         payment?: PaymentTransaction;
         config?: PaymentGatewayConfig;
-        fallbackAvailable?: boolean;
         error?: string;
       };
       if (!res.ok || !data.payment) {
@@ -111,8 +171,8 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
         return;
       }
       setPayment(data.payment);
+      setSelectedGateway(data.payment.gatewayUsed);
       if (data.config) setConfig(data.config);
-      setFallbackAvailable(Boolean(data.fallbackAvailable));
       setConfirmedDone(false);
     } catch {
       setErrorMsg('Network error starting checkout session.');
@@ -123,11 +183,7 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
 
   const handleStartCheckout = (e: React.FormEvent) => {
     e.preventDefault();
-    void createCheckout(false);
-  };
-
-  const handleSwitchToPaypalFallback = () => {
-    void createCheckout(true, 'Wise unavailable or payer chose PayPal fallback');
+    void createCheckout(selectedGateway);
   };
 
   const handleCopyRef = (code: string) => {
@@ -151,7 +207,8 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           referenceCode: payment.referenceCode,
-          externalTxNote: txNote.trim() || `Paid via ${payment.gatewayUsed.toUpperCase()} (${payment.referenceCode})`,
+          externalTxNote:
+            txNote.trim() || `Paid via ${GATEWAY_LABELS[payment.gatewayUsed]} (${payment.referenceCode})`,
         }),
       });
       const data = (await res.json()) as { payment?: PaymentTransaction; error?: string };
@@ -170,6 +227,7 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
 
   const displayAmountUsd = payment ? payment.amountUsd : estimatedAmountUsd;
   const safeCheckoutHref = payment ? sanitizeHttpUrl(payment.checkoutUrl) : '';
+  const safeBankQrImg = config ? sanitizeImageOrHttpUrl(config.bankQrImageUrl) : '';
 
   return (
     <div
@@ -180,7 +238,7 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={`Payment Portal: ${title}`}
-        className="relative my-6 w-full max-w-[600px] overflow-hidden border shadow-2xl"
+        className="relative my-6 w-full max-w-[640px] overflow-hidden border shadow-2xl"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-color)',
@@ -195,8 +253,8 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
         >
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--accent)' }}>
-              <CreditCard className="h-3.5 w-3.5" />
-              <span>Secure Payment Portal · Wise.com Primary + PayPal Fallback</span>
+              <Globe className="h-3.5 w-3.5" />
+              <span>Universal Global Checkout · Cards, Wise, PayPal &amp; Bank QR</span>
             </div>
             <h2 className="font-display text-lg sm:text-xl truncate mt-0.5" style={{ color: 'var(--text-primary)' }}>
               {title}
@@ -264,6 +322,45 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
 
           {!payment ? (
             <form onSubmit={handleStartCheckout} className="space-y-4">
+              {/* Choose Payment Method */}
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Choose How You Would Like to Pay:
+                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {enabledMethodList.map((gw) => {
+                    const active = selectedGateway === gw;
+                    const label =
+                      gw === 'universal_link'
+                        ? config?.universalProviderName || GATEWAY_LABELS.universal_link
+                        : GATEWAY_LABELS[gw];
+                    return (
+                      <button
+                        key={gw}
+                        type="button"
+                        onClick={() => setSelectedGateway(gw)}
+                        className="flex items-center gap-2 border px-3 py-2.5 text-left text-xs font-semibold cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: active ? 'var(--accent)' : 'var(--bg-surface-alt)',
+                          borderColor: active ? 'var(--accent)' : 'var(--border-color)',
+                          color: active ? 'var(--accent-fg)' : 'var(--text-primary)',
+                          borderRadius: 'var(--radius-btn)',
+                        }}
+                      >
+                        {gw === 'universal_link' ? (
+                          <CreditCard className="h-4 w-4 shrink-0" />
+                        ) : gw === 'bank_qr' ? (
+                          <QrCode className="h-4 w-4 shrink-0" />
+                        ) : (
+                          <Landmark className="h-4 w-4 shrink-0" />
+                        )}
+                        <span className="truncate">{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
@@ -305,27 +402,6 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
                 </div>
               </div>
 
-              <div
-                className="border p-3.5 text-xs space-y-1"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-color)',
-                  borderRadius: 'var(--radius-btn)',
-                }}
-              >
-                <p className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
-                  <Landmark className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-                  <span>
-                    {config && !config.wiseEnabled
-                      ? 'Auto-routing to PayPal Account'
-                      : 'Primary Route: Wise.com (with instant PayPal Fallback)'}
-                  </span>
-                </p>
-                <p style={{ color: 'var(--text-muted)' }}>
-                  Payments route directly to the marketplace owner&apos;s Wise.com account first. If Wise is unavailable in your region, checkout automatically falls back to PayPal.
-                </p>
-              </div>
-
               <button
                 type="submit"
                 disabled={busy}
@@ -337,11 +413,48 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
                 }}
               >
                 <ShieldCheck className="h-4 w-4" />
-                <span>{busy ? 'Generating Checkout Session...' : 'Proceed to Wise.com / PayPal Checkout'}</span>
+                <span>
+                  {busy
+                    ? 'Generating Checkout Session...'
+                    : `Continue with ${
+                        selectedGateway === 'universal_link'
+                          ? config?.universalProviderName || 'Card / Global Checkout'
+                          : GATEWAY_LABELS[selectedGateway]
+                      }`}
+                </span>
               </button>
             </form>
           ) : (
             <div className="space-y-4">
+              {/* Switch Method Strip */}
+              {enabledMethodList.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] mr-1" style={{ color: 'var(--text-muted)' }}>
+                    Switch Method:
+                  </span>
+                  {enabledMethodList.map((gw) => (
+                    <button
+                      key={gw}
+                      type="button"
+                      disabled={busy || payment.gatewayUsed === gw}
+                      onClick={() => void createCheckout(gw, `Customer selected ${GATEWAY_LABELS[gw]}`)}
+                      className="border px-2.5 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-55"
+                      style={{
+                        backgroundColor:
+                          payment.gatewayUsed === gw ? 'var(--accent)' : 'var(--bg-surface-alt)',
+                        borderColor:
+                          payment.gatewayUsed === gw ? 'var(--accent)' : 'var(--border-color)',
+                        color:
+                          payment.gatewayUsed === gw ? 'var(--accent-fg)' : 'var(--text-primary)',
+                        borderRadius: 'var(--radius-btn)',
+                      }}
+                    >
+                      {GATEWAY_LABELS[gw]}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {/* Active Gateway Card */}
               <div
                 className="border p-4 space-y-3"
@@ -355,14 +468,22 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
                   <span
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold"
                     style={{
-                      backgroundColor: payment.gatewayUsed === 'wise' ? '#163300' : '#003087',
-                      color: '#ffffff',
+                      backgroundColor:
+                        payment.gatewayUsed === 'wise'
+                          ? '#163300'
+                          : payment.gatewayUsed === 'paypal'
+                            ? '#003087'
+                            : 'var(--accent)',
+                      color:
+                        payment.gatewayUsed === 'wise' || payment.gatewayUsed === 'paypal'
+                          ? '#ffffff'
+                          : 'var(--accent-fg)',
                       borderRadius: 'var(--radius-btn)',
                     }}
                   >
-                    {payment.gatewayUsed === 'wise'
-                      ? 'Wise.com Primary Checkout'
-                      : 'PayPal Fallback Checkout'}
+                    {payment.gatewayUsed === 'universal_link'
+                      ? config?.universalProviderName || 'Card / Global Checkout'
+                      : GATEWAY_LABELS[payment.gatewayUsed]}
                   </span>
 
                   <div className="flex items-center gap-1.5 text-xs">
@@ -394,11 +515,14 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
                   </div>
                 </div>
 
-                {payment.fallbackReason && (
-                  <p className="text-xs font-medium text-amber-700">{payment.fallbackReason}</p>
+                {payment.gatewayUsed === 'universal_link' && (
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Pay securely with Visa, Mastercard, Apple Pay, Google Pay, or local wallets. After completing checkout, enter your receipt confirmation below with reference{' '}
+                    <strong>{payment.referenceCode}</strong>.
+                  </p>
                 )}
 
-                {payment.gatewayUsed === 'wise' ? (
+                {payment.gatewayUsed === 'wise' && (
                   <div className="space-y-2 text-xs">
                     {config?.wiseAccountHolder && (
                       <p style={{ color: 'var(--text-primary)' }}>
@@ -421,7 +545,9 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
                       </p>
                     )}
                   </div>
-                ) : (
+                )}
+
+                {payment.gatewayUsed === 'paypal' && (
                   <div className="space-y-1 text-xs" style={{ color: 'var(--text-primary)' }}>
                     <p>
                       <strong>PayPal Recipient:</strong>{' '}
@@ -433,43 +559,73 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
                   </div>
                 )}
 
-                {safeCheckoutHref && (
-                  <a
-                    href={safeCheckoutHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold transition-opacity hover:opacity-90"
-                    style={{
-                      backgroundColor: payment.gatewayUsed === 'wise' ? '#163300' : '#0070ba',
-                      color: '#ffffff',
-                      borderRadius: 'var(--radius-btn)',
-                    }}
-                  >
-                    <span>
-                      {payment.gatewayUsed === 'wise'
-                        ? `Pay $${payment.amountUsd.toLocaleString()} via Wise.com`
-                        : `Pay $${payment.amountUsd.toLocaleString()} via PayPal`}
-                    </span>
-                    <ExternalLink className="h-4 w-4" />
-                  </a>
+                {payment.gatewayUsed === 'bank_qr' && (
+                  <div className="space-y-3 text-xs">
+                    {config?.bankAccountDetails && (
+                      <p
+                        className="border p-3 leading-relaxed whitespace-pre-line font-mono"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-color)',
+                          color: 'var(--text-primary)',
+                          borderRadius: 'var(--radius-btn)',
+                        }}
+                      >
+                        {config.bankAccountDetails}
+                      </p>
+                    )}
+                    {safeBankQrImg && (
+                      <div className="flex flex-col items-center gap-1.5 border bg-white p-3 rounded">
+                        <img
+                          src={safeBankQrImg}
+                          alt="Direct Bank or E-Wallet Payment QR Code"
+                          className="h-44 w-44 object-contain"
+                        />
+                        <span className="text-[11px] text-slate-600">
+                          Scan with your banking app, GCash, Maya, or QRPh
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 )}
 
-                {payment.gatewayUsed === 'wise' && fallbackAvailable && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleSwitchToPaypalFallback}
-                    className="w-full inline-flex items-center justify-center gap-1.5 border px-3 py-2 text-xs font-medium cursor-pointer hover:opacity-85 disabled:opacity-60"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-color)',
-                      color: 'var(--text-primary)',
-                      borderRadius: 'var(--radius-btn)',
-                    }}
-                  >
-                    <ArrowRightLeft className="h-3.5 w-3.5" />
-                    <span>Wise unavailable in your country or failed? Switch to PayPal Fallback</span>
-                  </button>
+                {/* Scannable Link QR + Direct Checkout Button */}
+                {safeCheckoutHref && (
+                  <div className="space-y-3">
+                    {qrDataUrl && (
+                      <div className="flex items-center gap-3 border bg-white p-2.5 rounded">
+                        <img src={qrDataUrl} alt="Scan to pay on phone" className="h-20 w-20 shrink-0" />
+                        <div className="text-[11px] text-slate-700 space-y-0.5">
+                          <p className="font-semibold text-slate-900">Prefer paying on your phone?</p>
+                          <p>Scan this QR code with your camera or click the button below to open checkout now.</p>
+                        </div>
+                      </div>
+                    )}
+                    <a
+                      href={safeCheckoutHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold transition-opacity hover:opacity-90"
+                      style={{
+                        backgroundColor:
+                          payment.gatewayUsed === 'wise'
+                            ? '#163300'
+                            : payment.gatewayUsed === 'paypal'
+                              ? '#0070ba'
+                              : 'var(--accent)',
+                        color:
+                          payment.gatewayUsed === 'wise' || payment.gatewayUsed === 'paypal'
+                            ? '#ffffff'
+                            : 'var(--accent-fg)',
+                        borderRadius: 'var(--radius-btn)',
+                      }}
+                    >
+                      <span>
+                        Pay ${payment.amountUsd.toLocaleString()} via {GATEWAY_LABELS[payment.gatewayUsed]}
+                      </span>
+                      <ExternalLink className="h-4 w-4" />
+                    </a>
+                  </div>
                 )}
               </div>
 
@@ -501,14 +657,14 @@ export const PaymentPortalModal: React.FC<PaymentPortalModalProps> = ({
                   style={{ borderColor: 'var(--border-color)' }}
                 >
                   <label className="block text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
-                    Already sent your {payment.gatewayUsed === 'wise' ? 'Wise' : 'PayPal'} payment? Enter transaction ID or confirmation note:
+                    Completed your payment? Enter receipt / reference number to activate your account or boost:
                   </label>
                   <div className="flex flex-wrap gap-2">
                     <input
                       type="text"
                       value={txNote}
                       onChange={(e) => setTxNote(e.target.value)}
-                      placeholder="e.g., Wise Transfer #123456789 or PayPal Tx ID"
+                      placeholder="e.g., Receipt # / Last 4 digits / Bank Ref #"
                       className="flex-1 min-w-[200px] border px-3 py-2 text-xs"
                       style={{
                         backgroundColor: 'var(--bg-canvas)',

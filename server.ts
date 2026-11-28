@@ -12,12 +12,13 @@ import QRCode from 'qrcode';
 import { createServer as createViteServer } from 'vite';
 import { DEMO_VEHICLES_100 } from './src/data/demoVehicles';
 import type {
+  PaymentGateway,
   PaymentGatewayConfig,
   PaymentPurpose,
   PaymentStatus,
   PaymentTransaction,
 } from './src/types/marketplace';
-import { resolveGatewayCheckout, sanitizeHttpUrl } from './src/utils/paymentPortal';
+import { resolveGatewayCheckout, sanitizeHttpUrl, sanitizeImageOrHttpUrl } from './src/utils/paymentPortal';
 import { buildZipArchive, ZipEntryInput } from './src/utils/zipBuilder';
 
 const PORT = 3000;
@@ -308,6 +309,11 @@ interface MarketplaceDb {
 }
 
 const DEFAULT_PAYMENT_CONFIG: PaymentGatewayConfig = {
+  universalEnabled: false,
+  universalProviderName: 'Card / Apple Pay / Google Pay (Universal Link)',
+  universalMonthlyUrl: '',
+  universalAnnualUrl: '',
+  universalDefaultUrl: '',
   wiseEnabled: true,
   wiseAccountHolder: 'AutoGrid Marketplace Owner',
   wiseEmail: DEFAULT_ADMIN_EMAIL,
@@ -318,6 +324,9 @@ const DEFAULT_PAYMENT_CONFIG: PaymentGatewayConfig = {
   paypalEnabled: true,
   paypalEmail: DEFAULT_ADMIN_EMAIL,
   paypalMeHandle: '',
+  bankQrEnabled: false,
+  bankAccountDetails: '',
+  bankQrImageUrl: '',
   depositPct: 5,
   updatedAt: '2026-11-27',
 };
@@ -2047,6 +2056,7 @@ async function startServer(): Promise<void> {
       payerEmail?: string;
       vehicleId?: string;
       preferFallback?: boolean;
+      preferredGateway?: PaymentGateway;
       fallbackReason?: string;
     };
 
@@ -2131,14 +2141,29 @@ async function startServer(): Promise<void> {
     }
 
     const refSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const allowedGateways: PaymentGateway[] = ['universal_link', 'wise', 'paypal', 'bank_qr'];
+    const preferredGateway: PaymentGateway | boolean =
+      typeof body.preferredGateway === 'string' && allowedGateways.includes(body.preferredGateway)
+        ? body.preferredGateway
+        : Boolean(body.preferFallback);
+
     const resolved = resolveGatewayCheckout(
       db.paymentConfig,
       amountUsd,
       purposeLabel,
       `AG-${refSuffix}`,
-      Boolean(body.preferFallback)
+      preferredGateway,
+      body.purpose
     );
-    const referenceCode = `${resolved.gatewayUsed === 'wise' ? 'WISE' : 'PP'}-${refSuffix}`;
+    const prefix =
+      resolved.gatewayUsed === 'universal_link'
+        ? 'PAY'
+        : resolved.gatewayUsed === 'wise'
+          ? 'WISE'
+          : resolved.gatewayUsed === 'paypal'
+            ? 'PP'
+            : 'BANK';
+    const referenceCode = `${prefix}-${refSuffix}`;
 
     let finalCheckoutUrl = resolved.checkoutUrl;
     if (resolved.gatewayUsed === 'wise') {
@@ -2147,10 +2172,11 @@ async function startServer(): Promise<void> {
         amountUsd,
         purposeLabel,
         referenceCode,
-        false
+        'wise',
+        body.purpose
       );
       finalCheckoutUrl = rebuiltWise.checkoutUrl;
-    } else {
+    } else if (resolved.gatewayUsed === 'paypal') {
       // Optional live PayPal Orders v2 REST API when PAYPAL_CLIENT_ID & PAYPAL_CLIENT_SECRET are configured
       const ppClientId = (process.env.PAYPAL_CLIENT_ID || '').trim();
       const ppSecret = (process.env.PAYPAL_CLIENT_SECRET || '').trim();
@@ -3809,7 +3835,36 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    const urlFields = ['universalMonthlyUrl', 'universalAnnualUrl', 'universalDefaultUrl'] as const;
+    for (const field of urlFields) {
+      const rawVal = typeof body[field] === 'string' ? body[field]!.trim() : '';
+      if (rawVal && !sanitizeHttpUrl(rawVal)) {
+        res.status(400).json({ error: 'Universal Checkout URLs must start with https:// or http://.' });
+        return;
+      }
+    }
+
     const next: PaymentGatewayConfig = {
+      universalEnabled:
+        typeof body.universalEnabled === 'boolean'
+          ? body.universalEnabled
+          : Boolean(db.paymentConfig.universalEnabled),
+      universalProviderName:
+        typeof body.universalProviderName === 'string'
+          ? body.universalProviderName.trim().slice(0, 80)
+          : db.paymentConfig.universalProviderName || 'Card / Apple Pay / Google Pay',
+      universalMonthlyUrl:
+        typeof body.universalMonthlyUrl === 'string'
+          ? sanitizeHttpUrl(body.universalMonthlyUrl)
+          : db.paymentConfig.universalMonthlyUrl || '',
+      universalAnnualUrl:
+        typeof body.universalAnnualUrl === 'string'
+          ? sanitizeHttpUrl(body.universalAnnualUrl)
+          : db.paymentConfig.universalAnnualUrl || '',
+      universalDefaultUrl:
+        typeof body.universalDefaultUrl === 'string'
+          ? sanitizeHttpUrl(body.universalDefaultUrl)
+          : db.paymentConfig.universalDefaultUrl || '',
       wiseEnabled:
         typeof body.wiseEnabled === 'boolean' ? body.wiseEnabled : db.paymentConfig.wiseEnabled,
       wiseAccountHolder:
@@ -3845,6 +3900,18 @@ async function startServer(): Promise<void> {
         typeof body.paypalMeHandle === 'string'
           ? body.paypalMeHandle.trim().slice(0, 80)
           : db.paymentConfig.paypalMeHandle,
+      bankQrEnabled:
+        typeof body.bankQrEnabled === 'boolean'
+          ? body.bankQrEnabled
+          : Boolean(db.paymentConfig.bankQrEnabled),
+      bankAccountDetails:
+        typeof body.bankAccountDetails === 'string'
+          ? body.bankAccountDetails.trim().slice(0, 600)
+          : db.paymentConfig.bankAccountDetails || '',
+      bankQrImageUrl:
+        typeof body.bankQrImageUrl === 'string'
+          ? sanitizeImageOrHttpUrl(body.bankQrImageUrl)
+          : db.paymentConfig.bankQrImageUrl || '',
       depositPct: Math.max(1, Math.min(50, Number(body.depositPct ?? db.paymentConfig.depositPct) || 5)),
       updatedAt: new Date().toISOString().slice(0, 10),
     };

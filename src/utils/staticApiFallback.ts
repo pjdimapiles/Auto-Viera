@@ -13,6 +13,7 @@ import {
   MemberProfile,
   NotificationLog,
   PasswordResetDispatch,
+  PaymentGateway,
   PaymentGatewayConfig,
   PaymentPurpose,
   PaymentStatus,
@@ -24,7 +25,7 @@ import {
 } from '../types/marketplace';
 import { computeComparisonAdvantages, getEffectivePriceUsd } from './compareVehicles';
 import { MAX_IMAGES_PER_LISTING } from './imageOptimizer';
-import { resolveGatewayCheckout, sanitizeHttpUrl } from './paymentPortal';
+import { resolveGatewayCheckout, sanitizeHttpUrl, sanitizeImageOrHttpUrl } from './paymentPortal';
 
 const STATIC_DB_KEY = 'autogrid_static_edition_db_v1';
 const STATIC_ADMIN_EMAIL = 'pj.dimapiles@gmail.com';
@@ -75,6 +76,11 @@ function buildInitialStaticDb(): StaticDbState {
       updatedAt: now.slice(0, 10),
     },
     paymentConfig: {
+      universalEnabled: false,
+      universalProviderName: 'Card / Apple Pay / Google Pay (Universal Link)',
+      universalMonthlyUrl: '',
+      universalAnnualUrl: '',
+      universalDefaultUrl: '',
       wiseEnabled: true,
       wiseAccountHolder: 'AutoGrid Marketplace Owner',
       wiseEmail: STATIC_ADMIN_EMAIL,
@@ -85,6 +91,9 @@ function buildInitialStaticDb(): StaticDbState {
       paypalEnabled: true,
       paypalEmail: STATIC_ADMIN_EMAIL,
       paypalMeHandle: '',
+      bankQrEnabled: false,
+      bankAccountDetails: '',
+      bankQrImageUrl: '',
       depositPct: 5,
       updatedAt: now.slice(0, 10),
     },
@@ -467,14 +476,33 @@ function runCsvImportStatic(
   return { importedCount, errorCount: errorRows.length, errorRows, notification };
 }
 
-export function installStaticApiFallback(): void {
+export function installStaticApiFallback(forceStatic = true): void {
   if (typeof window === 'undefined') return;
   const origFetch = window.fetch.bind(window);
+  let staticModeActive = forceStatic;
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     if (!rawUrl.startsWith('/api/')) {
       return origFetch(input, init);
+    }
+
+    // In standard `npm run build` deployments (e.g. GitHub -> GoDaddy static hosting without Node.js),
+    // try the real backend once; if it returns HTML or 404 (not JSON), automatically switch to static mode.
+    if (!staticModeActive) {
+      try {
+        const liveRes = await origFetch(input, init);
+        const ct = (liveRes.headers.get('content-type') || '').toLowerCase();
+        const isStaticMissing =
+          liveRes.status === 404 && !ct.includes('application/json');
+        const isHtmlFallback = ct.includes('text/html');
+        if (!isStaticMissing && !isHtmlFallback) {
+          return liveRes;
+        }
+        staticModeActive = true;
+      } catch {
+        staticModeActive = true;
+      }
     }
 
     const url = new URL(rawUrl, window.location.origin);
@@ -592,20 +620,37 @@ export function installStaticApiFallback(): void {
       }
 
       const refRand = Math.random().toString(36).slice(2, 8).toUpperCase();
+      const allowedGateways: PaymentGateway[] = ['universal_link', 'wise', 'paypal', 'bank_qr'];
+      const preferredGateway: PaymentGateway | boolean =
+        typeof body.preferredGateway === 'string' &&
+        allowedGateways.includes(body.preferredGateway as PaymentGateway)
+          ? (body.preferredGateway as PaymentGateway)
+          : Boolean(body.preferFallback);
+
       const resolved = resolveGatewayCheckout(
         db.paymentConfig,
         amountUsd,
         purposeLabel,
         `AG-${refRand}`,
-        Boolean(body.preferFallback)
+        preferredGateway,
+        purpose
       );
-      const referenceCode = `${resolved.gatewayUsed === 'wise' ? 'WISE' : 'PP'}-${refRand}`;
+      const prefix =
+        resolved.gatewayUsed === 'universal_link'
+          ? 'PAY'
+          : resolved.gatewayUsed === 'wise'
+            ? 'WISE'
+            : resolved.gatewayUsed === 'paypal'
+              ? 'PP'
+              : 'BANK';
+      const referenceCode = `${prefix}-${refRand}`;
       const finalResolved = resolveGatewayCheckout(
         db.paymentConfig,
         amountUsd,
         purposeLabel,
         referenceCode,
-        Boolean(body.preferFallback)
+        preferredGateway,
+        purpose
       );
       const nowIso = new Date().toISOString();
       const tx: PaymentTransaction = {
@@ -1176,10 +1221,42 @@ export function installStaticApiFallback(): void {
       if (rawUrl && !sanitizeHttpUrl(rawUrl)) {
         return jsonResponse({ error: 'Wise Payment Link must start with https:// or http://.' }, 400);
       }
+      const urlFields = ['universalMonthlyUrl', 'universalAnnualUrl', 'universalDefaultUrl'] as const;
+      for (const field of urlFields) {
+        const val = typeof body[field] === 'string' ? String(body[field]).trim() : '';
+        if (val && !sanitizeHttpUrl(val)) {
+          return jsonResponse({ error: 'Universal Checkout URLs must start with https:// or http://.' }, 400);
+        }
+      }
+      const rawBankQr =
+        typeof body.bankQrImageUrl === 'string'
+          ? body.bankQrImageUrl.trim()
+          : db.paymentConfig.bankQrImageUrl || '';
       db.paymentConfig = {
         ...db.paymentConfig,
         ...(body as Partial<PaymentGatewayConfig>),
+        universalProviderName:
+          typeof body.universalProviderName === 'string'
+            ? body.universalProviderName.trim().slice(0, 80)
+            : db.paymentConfig.universalProviderName,
+        universalMonthlyUrl:
+          typeof body.universalMonthlyUrl === 'string'
+            ? sanitizeHttpUrl(body.universalMonthlyUrl)
+            : db.paymentConfig.universalMonthlyUrl,
+        universalAnnualUrl:
+          typeof body.universalAnnualUrl === 'string'
+            ? sanitizeHttpUrl(body.universalAnnualUrl)
+            : db.paymentConfig.universalAnnualUrl,
+        universalDefaultUrl:
+          typeof body.universalDefaultUrl === 'string'
+            ? sanitizeHttpUrl(body.universalDefaultUrl)
+            : db.paymentConfig.universalDefaultUrl,
         wisePayUrl: rawUrl ? sanitizeHttpUrl(rawUrl) : '',
+        bankAccountDetails:
+          typeof body.bankAccountDetails === 'string'
+            ? body.bankAccountDetails.trim().slice(0, 600)
+            : db.paymentConfig.bankAccountDetails,
+        bankQrImageUrl: sanitizeImageOrHttpUrl(rawBankQr),
         depositPct: Math.max(1, Math.min(50, Number(body.depositPct ?? db.paymentConfig.depositPct) || 5)),
         updatedAt: new Date().toISOString().slice(0, 10),
       };

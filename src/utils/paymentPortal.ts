@@ -1,4 +1,4 @@
-import { PaymentGateway, PaymentGatewayConfig } from '../types/marketplace';
+import { PaymentGateway, PaymentGatewayConfig, PaymentPurpose } from '../types/marketplace';
 
 /**
  * Validates and sanitizes an external URL so only safe http(s) URLs are allowed.
@@ -17,6 +17,15 @@ export function sanitizeHttpUrl(raw: string | undefined | null): string {
   }
 }
 
+export function sanitizeImageOrHttpUrl(raw: string | undefined | null): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:image/') || trimmed.startsWith('/')) {
+    return trimmed.slice(0, 1_500_000);
+  }
+  return sanitizeHttpUrl(trimmed);
+}
+
 export function extractWiseSlug(rawTagOrUrl: string | undefined | null): string {
   const trimmed = (rawTagOrUrl || '').trim();
   if (!trimmed) return '';
@@ -31,6 +40,26 @@ export function extractWiseSlug(rawTagOrUrl: string | undefined | null): string 
     }
   }
   return trimmed.replace(/^@+/, '').replace(/[^a-zA-Z0-9._-]/g, '');
+}
+
+export function buildUniversalCheckoutUrl(
+  config: PaymentGatewayConfig,
+  purpose?: PaymentPurpose
+): string {
+  if (purpose === 'membership_monthly') {
+    const monthly = sanitizeHttpUrl(config.universalMonthlyUrl);
+    if (monthly) return monthly;
+  }
+  if (purpose === 'membership_annual') {
+    const annual = sanitizeHttpUrl(config.universalAnnualUrl);
+    if (annual) return annual;
+  }
+  return (
+    sanitizeHttpUrl(config.universalDefaultUrl) ||
+    sanitizeHttpUrl(config.universalMonthlyUrl) ||
+    sanitizeHttpUrl(config.universalAnnualUrl) ||
+    ''
+  );
 }
 
 export function buildWisePayUrl(
@@ -111,12 +140,44 @@ export function buildPaypalCheckoutUrl(
   return '';
 }
 
+export interface AvailablePaymentMethods {
+  universal_link: boolean;
+  wise: boolean;
+  paypal: boolean;
+  bank_qr: boolean;
+}
+
+export function getAvailablePaymentMethods(
+  config: PaymentGatewayConfig,
+  purpose?: PaymentPurpose
+): AvailablePaymentMethods {
+  const universalUrl = buildUniversalCheckoutUrl(config, purpose);
+  const wiseDirectUrl = buildWisePayUrl(config, 10, 'CHECK');
+  const wiseHasInstructions =
+    Boolean(wiseDirectUrl) ||
+    Boolean((config.wiseBankInstructions || '').trim()) ||
+    Boolean((config.wiseEmail || '').trim());
+  const paypalUrl = buildPaypalCheckoutUrl(config, 10, 'Order', 'CHECK');
+  const bankHasInfo =
+    Boolean((config.bankAccountDetails || '').trim()) ||
+    Boolean(sanitizeImageOrHttpUrl(config.bankQrImageUrl));
+
+  return {
+    universal_link: Boolean(config.universalEnabled && universalUrl),
+    wise: Boolean(config.wiseEnabled && wiseHasInstructions),
+    paypal: Boolean(config.paypalEnabled && paypalUrl),
+    bank_qr: Boolean(config.bankQrEnabled && bankHasInfo),
+  };
+}
+
 export interface ResolvedGatewayCheckout {
   gatewayUsed: PaymentGateway;
   checkoutUrl: string;
+  universalCheckoutUrl: string;
   wiseDirectUrl: string;
   paypalFallbackUrl: string;
   fallbackAvailable: boolean;
+  availableMethods: AvailablePaymentMethods;
   fallbackReason?: string;
 }
 
@@ -125,55 +186,71 @@ export function resolveGatewayCheckout(
   amountUsd: number,
   description: string,
   referenceCode: string,
-  preferFallback = false
+  preferFallbackOrGateway: boolean | PaymentGateway = false,
+  purpose?: PaymentPurpose
 ): ResolvedGatewayCheckout {
+  const universalCheckoutUrl = buildUniversalCheckoutUrl(config, purpose);
   const wiseDirectUrl = buildWisePayUrl(config, amountUsd, referenceCode);
   const paypalFallbackUrl = buildPaypalCheckoutUrl(config, amountUsd, description, referenceCode);
+  const availableMethods = getAvailablePaymentMethods(config, purpose);
 
-  const wiseHasInstructions =
-    Boolean(wiseDirectUrl) ||
-    Boolean((config.wiseBankInstructions || '').trim()) ||
-    Boolean((config.wiseEmail || '').trim());
+  const requestedGateway: PaymentGateway | null =
+    typeof preferFallbackOrGateway === 'string'
+      ? preferFallbackOrGateway
+      : preferFallbackOrGateway
+        ? 'paypal'
+        : null;
 
-  const canUseWise = Boolean(config.wiseEnabled && wiseHasInstructions);
-  const canUsePaypal = Boolean(config.paypalEnabled && paypalFallbackUrl);
-
-  if (!preferFallback && canUseWise) {
-    return {
-      gatewayUsed: 'wise',
-      checkoutUrl: wiseDirectUrl || 'https://wise.com/send',
-      wiseDirectUrl,
-      paypalFallbackUrl,
-      fallbackAvailable: canUsePaypal,
-    };
-  }
-
-  if (canUsePaypal) {
-    const fallbackReason = preferFallback
-      ? 'Customer switched to PayPal fallback checkout'
-      : !config.wiseEnabled
-        ? 'Wise.com disabled in Admin settings — routed automatically to PayPal fallback'
-        : 'Wise.com payout details unavailable — routed automatically to PayPal fallback';
+  const makeResult = (gatewayUsed: PaymentGateway, fallbackReason?: string): ResolvedGatewayCheckout => {
+    const checkoutUrl =
+      gatewayUsed === 'universal_link'
+        ? universalCheckoutUrl
+        : gatewayUsed === 'wise'
+          ? wiseDirectUrl || 'https://wise.com/send'
+          : gatewayUsed === 'paypal'
+            ? paypalFallbackUrl
+            : '';
 
     return {
-      gatewayUsed: 'paypal',
-      checkoutUrl: paypalFallbackUrl,
+      gatewayUsed,
+      checkoutUrl,
+      universalCheckoutUrl,
       wiseDirectUrl,
       paypalFallbackUrl,
-      fallbackAvailable: true,
+      fallbackAvailable:
+        availableMethods.paypal ||
+        availableMethods.wise ||
+        availableMethods.universal_link ||
+        availableMethods.bank_qr,
+      availableMethods,
       fallbackReason,
     };
+  };
+
+  if (requestedGateway && availableMethods[requestedGateway]) {
+    const reason =
+      preferFallbackOrGateway === true ? 'Customer switched to PayPal fallback checkout' : undefined;
+    return makeResult(requestedGateway, reason);
   }
 
-  // Last-resort Wise transfer details if PayPal is also disabled
-  return {
-    gatewayUsed: 'wise',
-    checkoutUrl: wiseDirectUrl || 'https://wise.com/send',
-    wiseDirectUrl,
-    paypalFallbackUrl,
-    fallbackAvailable: false,
-    fallbackReason: preferFallback
-      ? 'PayPal fallback is disabled; displaying Wise.com payout instructions'
-      : undefined,
-  };
+  // Default priority: Universal Link (Cards/Apple Pay/Google Pay) -> Wise.com -> PayPal -> Bank/QR
+  if (availableMethods.universal_link) {
+    return makeResult('universal_link');
+  }
+  if (availableMethods.wise) {
+    return makeResult('wise');
+  }
+  if (availableMethods.paypal) {
+    return makeResult(
+      'paypal',
+      !config.wiseEnabled
+        ? 'Wise.com disabled in Admin settings — routed automatically to PayPal fallback'
+        : 'Primary payout link unavailable — routed automatically to PayPal fallback'
+    );
+  }
+  if (availableMethods.bank_qr) {
+    return makeResult('bank_qr');
+  }
+
+  return makeResult('wise');
 }
