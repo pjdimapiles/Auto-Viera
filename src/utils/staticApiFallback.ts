@@ -1131,8 +1131,27 @@ export function installStaticApiFallback(): void {
     }
     if (pathname === '/api/admin/theme' && method === 'PUT') {
       if (!getAdminAuth()) return jsonResponse({ error: 'Unauthorized' }, 401);
-      if (body.theme) {
-        db.theme = body.theme as ThemeConfig;
+      if (body.theme && typeof body.theme === 'object') {
+        const rawTheme = body.theme as ThemeConfig;
+        const cleanAssetUrl = (val: unknown): string => {
+          if (typeof val !== 'string') return '';
+          const trimmed = val.trim();
+          if (!trimmed) return '';
+          if (
+            trimmed.startsWith('data:image/') ||
+            trimmed.startsWith('https://') ||
+            trimmed.startsWith('http://') ||
+            trimmed.startsWith('/')
+          ) {
+            return trimmed.slice(0, 1_500_000);
+          }
+          return '';
+        };
+        db.theme = {
+          ...rawTheme,
+          siteLogoUrl: cleanAssetUrl(rawTheme.siteLogoUrl),
+          faviconUrl: cleanAssetUrl(rawTheme.faviconUrl),
+        };
         saveStaticDb(db);
       }
       return jsonResponse({ theme: db.theme });

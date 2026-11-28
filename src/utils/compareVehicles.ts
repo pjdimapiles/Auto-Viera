@@ -173,6 +173,9 @@ export function findSimilarVehicles(
     seedVehicles.length;
   const seedTypes = new Set(seedVehicles.map((v) => v.bodyType.toLowerCase()));
   const seedMakes = new Set(seedVehicles.map((v) => v.make.toLowerCase()));
+  const seedMakeModels = new Set(
+    seedVehicles.map((v) => `${v.make.toLowerCase()}::${v.model.toLowerCase()}`)
+  );
   const seedFuels = new Set(seedVehicles.map((v) => v.fuelType.toLowerCase()));
   const avgYear =
     seedVehicles.reduce((sum, v) => sum + v.year, 0) / seedVehicles.length;
@@ -181,8 +184,17 @@ export function findSimilarVehicles(
     let score = 0;
     const reasons: string[] = [];
 
+    const candMakeModel = `${candidate.make.toLowerCase()}::${candidate.model.toLowerCase()}`;
+    if (seedMakeModels.has(candMakeModel)) {
+      score += 65;
+      reasons.push(`Same ${candidate.make} ${candidate.model}`);
+    } else if (seedMakes.has(candidate.make.toLowerCase())) {
+      score += 26;
+      reasons.push(`Same ${candidate.make} Make`);
+    }
+
     if (seedTypes.has(candidate.bodyType.toLowerCase())) {
-      score += 36;
+      score += 26;
       reasons.push(`Same ${candidate.bodyType} Type`);
     }
 
@@ -190,35 +202,30 @@ export function findSimilarVehicles(
     if (candPrice > 0 && avgPrice > 0) {
       const priceDiffRatio = Math.abs(candPrice - avgPrice) / avgPrice;
       if (priceDiffRatio <= 0.15) {
-        score += 28;
+        score += 22;
         reasons.push('Very Close Price');
       } else if (priceDiffRatio <= 0.35) {
-        score += 18;
+        score += 14;
         reasons.push('Similar Budget Range');
       } else if (priceDiffRatio <= 0.55) {
-        score += 8;
+        score += 6;
       }
     }
 
     if (seedFuels.has(candidate.fuelType.toLowerCase())) {
-      score += 14;
+      score += 10;
       reasons.push(`${candidate.fuelType} Powertrain`);
-    }
-
-    if (seedMakes.has(candidate.make.toLowerCase())) {
-      score += 12;
-      reasons.push(`${candidate.make} Lineup`);
     }
 
     const yearDelta = Math.abs(candidate.year - avgYear);
     if (yearDelta <= 2) {
-      score += 10;
+      score += 8;
     } else if (yearDelta <= 4) {
-      score += 5;
+      score += 4;
     }
 
     if (getSavingsPercent(candidate) > 0) {
-      score += 5;
+      score += 4;
       reasons.push(`Save ${getSavingsPercent(candidate)}%`);
     }
 

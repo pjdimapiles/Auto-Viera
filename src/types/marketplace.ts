@@ -45,6 +45,8 @@ export interface ThemeLayout {
 export interface ThemeConfig {
   presetId: string;
   siteName: string;
+  siteLogoUrl?: string;
+  faviconUrl?: string;
   heroTitle: string;
   heroSubtitle: string;
   colors: ThemeColors;

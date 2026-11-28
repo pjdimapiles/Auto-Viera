@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   Smartphone,
   Trash2,
+  Upload,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -49,6 +50,7 @@ import {
   ThemeConfig,
   TrialDeviceAudit,
 } from '../types/marketplace';
+import { optimizeUploadedImage } from '../utils/imageOptimizer';
 import { ChangeLogPanel } from './ChangeLogPanel';
 
 export type AdminTab =
@@ -114,9 +116,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [themeSavedMsg, setThemeSavedMsg] = useState('');
 
-  // Company Name & Branding state
+  // Company Name, Logo & Favicon state
   const [companyNameDraft, setCompanyNameDraft] = useState(theme.siteName);
   const [companyTaglineDraft, setCompanyTaglineDraft] = useState(theme.heroSubtitle);
+  const [siteLogoDraft, setSiteLogoDraft] = useState(theme.siteLogoUrl || '');
+  const [faviconDraft, setFaviconDraft] = useState(theme.faviconUrl || '');
+  const [brandMediaBusy, setBrandMediaBusy] = useState<'logo' | 'favicon' | null>(null);
   const [companySaving, setCompanySaving] = useState(false);
   const [companySavedMsg, setCompanySavedMsg] = useState('');
 
@@ -215,7 +220,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   useEffect(() => {
     setCompanyNameDraft(theme.siteName);
     setCompanyTaglineDraft(theme.heroSubtitle);
-  }, [theme.siteName, theme.heroSubtitle]);
+    setSiteLogoDraft(theme.siteLogoUrl || '');
+    setFaviconDraft(theme.faviconUrl || '');
+  }, [theme.siteName, theme.heroSubtitle, theme.siteLogoUrl, theme.faviconUrl]);
 
   const loadAdminData = useCallback(async () => {
     setLoading(true);
@@ -341,16 +348,84 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     }
   };
 
+  const sanitizeBrandAssetUrl = (val: string): string => {
+    const trimmed = val.trim();
+    if (!trimmed) return '';
+    if (
+      trimmed.startsWith('data:image/') ||
+      trimmed.startsWith('https://') ||
+      trimmed.startsWith('http://') ||
+      trimmed.startsWith('/')
+    ) {
+      return trimmed.slice(0, 1_500_000);
+    }
+    return '';
+  };
+
+  const handleBrandImageUpload = async (
+    target: 'logo' | 'favicon',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBrandMediaBusy(target);
+    setCompanySavedMsg('');
+    setErrorMsg('');
+    try {
+      // Handle .ico files cleanly via FileReader if canvas doesn't decode .ico
+      if (file.name.toLowerCase().endsWith('.ico') || file.type === 'image/x-icon' || file.type === 'image/vnd.microsoft.icon') {
+        if (file.size > 512 * 1024) {
+          setErrorMsg('Favicon .ico file must be under 512 KB.');
+          return;
+        }
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Failed to read file')));
+          reader.onerror = () => reject(new Error('Failed to read file'));
+          reader.readAsDataURL(file);
+        });
+        if (target === 'logo') setSiteLogoDraft(dataUrl);
+        else setFaviconDraft(dataUrl);
+      } else {
+        const result = await optimizeUploadedImage(file, {
+          maxWidth: target === 'logo' ? 480 : 128,
+          maxHeight: target === 'logo' ? 480 : 128,
+          targetMaxBytes: target === 'logo' ? 220 * 1024 : 96 * 1024,
+        });
+        if (target === 'logo') setSiteLogoDraft(result.dataUrl);
+        else setFaviconDraft(result.dataUrl);
+      }
+      setCompanySavedMsg(
+        `${target === 'logo' ? 'Logo' : 'Favicon'} ready — click "Save Branding & Company Info" below to publish it.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not process image file.');
+    } finally {
+      setBrandMediaBusy(null);
+    }
+  };
+
   const handleSaveCompanyName = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = companyNameDraft.trim();
     if (!cleanName) return;
     setCompanySaving(true);
     setCompanySavedMsg('');
+    setErrorMsg('');
+    const nextLogoUrl = sanitizeBrandAssetUrl(siteLogoDraft);
+    const nextFaviconUrl = sanitizeBrandAssetUrl(faviconDraft);
+    if ((siteLogoDraft.trim() && !nextLogoUrl) || (faviconDraft.trim() && !nextFaviconUrl)) {
+      setCompanySaving(false);
+      setErrorMsg('Logo and Favicon URLs must start with https://, http://, /, or be an uploaded image.');
+      return;
+    }
     const nextTheme: ThemeConfig = {
       ...theme,
       siteName: cleanName,
       heroSubtitle: companyTaglineDraft.trim() || theme.heroSubtitle,
+      siteLogoUrl: nextLogoUrl,
+      faviconUrl: nextFaviconUrl,
     };
     try {
       const res = await fetch('/api/admin/theme', {
@@ -361,9 +436,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         },
         body: JSON.stringify({ theme: nextTheme }),
       });
+      const data = (await res.json()) as { theme?: ThemeConfig; error?: string };
       if (res.ok) {
-        onUpdateTheme(nextTheme);
-        setCompanySavedMsg(`Company name updated to "${cleanName}" across header, footer, SEO tags, and AI concierge.`);
+        const savedTheme = data.theme || nextTheme;
+        onUpdateTheme(savedTheme);
+        setSiteLogoDraft(savedTheme.siteLogoUrl || '');
+        setFaviconDraft(savedTheme.faviconUrl || '');
+        setCompanySavedMsg(
+          `Saved "${cleanName}" branding (company name, top-left logo, and browser favicon) globally.`
+        );
+      } else {
+        setErrorMsg(data.error || 'Could not save branding settings.');
       }
     } finally {
       setCompanySaving(false);
@@ -932,6 +1015,155 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </div>
                 </div>
 
+                {/* Top-Left Site Logo & Browser Tab Favicon */}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 pt-2">
+                  {/* Top-Left Logo Box */}
+                  <div
+                    className="border p-4 space-y-3"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-alt)',
+                      borderColor: 'var(--border-color)',
+                      borderRadius: 'var(--radius-btn)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        Top-Left Header Logo
+                      </span>
+                      {siteLogoDraft && (
+                        <button
+                          type="button"
+                          onClick={() => setSiteLogoDraft('')}
+                          className="text-[11px] text-red-600 underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3">
+                      {siteLogoDraft ? (
+                        <img
+                          src={siteLogoDraft}
+                          alt="Top-left logo preview"
+                          className="h-12 w-12 rounded object-contain border bg-white p-1 shrink-0"
+                          style={{ borderColor: 'var(--border-color)' }}
+                        />
+                      ) : (
+                        <div
+                          className="flex h-12 w-12 shrink-0 items-center justify-center rounded border text-[10px]"
+                          style={{ borderColor: 'var(--border-color)', color: 'var(--text-muted)' }}
+                        >
+                          No Logo
+                        </div>
+                      )}
+                      <label
+                        className="inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-color)',
+                          borderRadius: 'var(--radius-btn)',
+                        }}
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>{brandMediaBusy === 'logo' ? 'Optimizing...' : 'Upload Logo'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={brandMediaBusy !== null}
+                          onChange={(e) => void handleBrandImageUpload('logo', e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                    <input
+                      type="url"
+                      value={siteLogoDraft.startsWith('data:') ? '' : siteLogoDraft}
+                      onChange={(e) => setSiteLogoDraft(e.target.value)}
+                      placeholder="Or paste logo image URL (https://...)"
+                      className="w-full border px-2.5 py-1.5 text-xs"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-color)',
+                        color: 'var(--text-primary)',
+                        borderRadius: 'var(--radius-btn)',
+                      }}
+                    />
+                  </div>
+
+                  {/* Browser Favicon Box */}
+                  <div
+                    className="border p-4 space-y-3"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-alt)',
+                      borderColor: 'var(--border-color)',
+                      borderRadius: 'var(--radius-btn)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        Browser Tab Favicon
+                      </span>
+                      {faviconDraft && (
+                        <button
+                          type="button"
+                          onClick={() => setFaviconDraft('')}
+                          className="text-[11px] text-red-600 underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3">
+                      {faviconDraft ? (
+                        <img
+                          src={faviconDraft}
+                          alt="Favicon preview"
+                          className="h-10 w-10 rounded object-contain border bg-white p-1 shrink-0"
+                          style={{ borderColor: 'var(--border-color)' }}
+                        />
+                      ) : (
+                        <div
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded border text-[10px]"
+                          style={{ borderColor: 'var(--border-color)', color: 'var(--text-muted)' }}
+                        >
+                          Default
+                        </div>
+                      )}
+                      <label
+                        className="inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-color)',
+                          borderRadius: 'var(--radius-btn)',
+                        }}
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>{brandMediaBusy === 'favicon' ? 'Optimizing...' : 'Upload Favicon'}</span>
+                        <input
+                          type="file"
+                          accept="image/*,.ico"
+                          disabled={brandMediaBusy !== null}
+                          onChange={(e) => void handleBrandImageUpload('favicon', e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                    <input
+                      type="url"
+                      value={faviconDraft.startsWith('data:') ? '' : faviconDraft}
+                      onChange={(e) => setFaviconDraft(e.target.value)}
+                      placeholder="Or paste favicon URL (https://.../favicon.png)"
+                      className="w-full border px-2.5 py-1.5 text-xs"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-color)',
+                        color: 'var(--text-primary)',
+                        borderRadius: 'var(--radius-btn)',
+                      }}
+                    />
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="submit"
@@ -944,7 +1176,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     }}
                   >
                     <Save className="h-4 w-4" />
-                    <span>{companySaving ? 'Saving Company Name...' : 'Save Company Name'}</span>
+                    <span>{companySaving ? 'Saving Branding...' : 'Save Name, Logo & Favicon'}</span>
                   </button>
                   {companySavedMsg && (
                     <span className="text-xs font-medium" style={{ color: 'var(--accent)' }}>

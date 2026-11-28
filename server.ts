@@ -4095,8 +4095,28 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Theme object is required.' });
       return;
     }
+    const cleanAssetUrl = (val: unknown): string => {
+      if (typeof val !== 'string') return '';
+      const trimmed = val.trim();
+      if (!trimmed) return '';
+      if (
+        trimmed.startsWith('data:image/') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('http://') ||
+        trimmed.startsWith('/')
+      ) {
+        return trimmed.slice(0, 1_500_000);
+      }
+      return '';
+    };
+
+    const sanitizedTheme: Record<string, unknown> = {
+      ...theme,
+      siteLogoUrl: cleanAssetUrl(theme.siteLogoUrl),
+      faviconUrl: cleanAssetUrl(theme.faviconUrl),
+    };
     const db = readDb();
-    db.themeConfig = theme;
+    db.themeConfig = sanitizedTheme;
     writeDb(db);
     res.json({ theme: db.themeConfig });
   });

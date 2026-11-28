@@ -6,6 +6,7 @@ export type ActiveView = 'browse' | 'dealers' | 'blog' | 'portal' | 'membership'
 
 interface TopBarProps {
   siteName: string;
+  siteLogoUrl?: string;
   activeView: ActiveView;
   session: AuthSession | null;
   onNavigate: (view: ActiveView) => void;
@@ -14,6 +15,7 @@ interface TopBarProps {
 
 export const TopBar: React.FC<TopBarProps> = ({
   siteName,
+  siteLogoUrl,
   activeView,
   session,
   onNavigate,
@@ -38,14 +40,21 @@ export const TopBar: React.FC<TopBarProps> = ({
       }}
     >
       <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-6 px-4 py-3.5 sm:px-6">
-        {/* Zone 1: Single-line brand wordmark */}
+        {/* Zone 1: Top-left Company Logo + single-line brand wordmark */}
         <button
           type="button"
           onClick={() => handleNavClick('browse')}
-          className="font-display text-left text-xl tracking-tight whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="inline-flex items-center gap-2.5 font-display text-left text-xl tracking-tight whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2"
           style={{ color: 'var(--text-primary)' }}
         >
-          {siteName}
+          {siteLogoUrl && (
+            <img
+              src={siteLogoUrl}
+              alt={`${siteName} logo`}
+              className="h-8 w-8 sm:h-9 sm:w-9 rounded object-contain shrink-0"
+            />
+          )}
+          <span>{siteName}</span>
         </button>
 
         {/* Zone 2: Concise single-line navigation links */}

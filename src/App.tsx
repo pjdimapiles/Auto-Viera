@@ -36,6 +36,7 @@ import {
   VehicleCondition,
   VehicleListing,
 } from './types/marketplace';
+import { findSimilarVehicles } from './utils/compareVehicles';
 
 const STORAGE_KEYS = {
   theme: 'autogrid_theme_config_v1',
@@ -313,6 +314,24 @@ export default function App() {
       });
     }
 
+    const activeFavicon = (theme.faviconUrl || '').trim();
+    const isSafeIcon =
+      activeFavicon.startsWith('data:image/') ||
+      activeFavicon.startsWith('https://') ||
+      activeFavicon.startsWith('http://') ||
+      activeFavicon.startsWith('/');
+    let iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (activeFavicon && isSafeIcon) {
+      if (!iconLink) {
+        iconLink = document.createElement('link');
+        iconLink.rel = 'icon';
+        document.head.appendChild(iconLink);
+      }
+      iconLink.href = activeFavicon;
+    } else if (iconLink) {
+      iconLink.removeAttribute('href');
+    }
+
     try {
       localStorage.setItem(STORAGE_KEYS.theme, JSON.stringify(theme));
     } catch {
@@ -472,12 +491,32 @@ export default function App() {
     });
   }, []);
 
-  const handleOpenSmartCompare = useCallback((vehicle: VehicleListing) => {
-    setCompareVehicleIds((prev) => {
-      if (prev.includes(vehicle.id)) return prev;
-      if (prev.length >= 3) return [vehicle.id, ...prev.slice(0, 2)];
-      return [...prev, vehicle.id];
-    });
+  const handleOpenSmartCompare = useCallback(
+    (vehicle: VehicleListing) => {
+      setCompareVehicleIds((prev) => {
+        const baseIds = prev.includes(vehicle.id)
+          ? prev
+          : prev.length >= 3
+            ? [vehicle.id, ...prev.slice(0, 2)]
+            : [vehicle.id, ...prev];
+        if (baseIds.length < 2) {
+          const topMatches = findSimilarVehicles([vehicle], vehicles, baseIds, 3 - baseIds.length);
+          return [...baseIds, ...topMatches.map((m) => m.vehicle.id)].slice(0, 3);
+        }
+        return baseIds;
+      });
+      setSelectedVehicle(null);
+      setCompareModalOpen(true);
+    },
+    [vehicles]
+  );
+
+  const handleCompareVehiclesDirect = useCallback((vehiclesToCompare: VehicleListing[]) => {
+    const ids = vehiclesToCompare
+      .map((v) => v.id)
+      .filter((id, idx, arr) => arr.indexOf(id) === idx)
+      .slice(0, 3);
+    setCompareVehicleIds(ids);
     setSelectedVehicle(null);
     setCompareModalOpen(true);
   }, []);
@@ -584,6 +623,7 @@ export default function App() {
     >
       <TopBar
         siteName={theme.siteName}
+        siteLogoUrl={theme.siteLogoUrl}
         activeView={activeView}
         session={session}
         onNavigate={(view) => {
@@ -1180,6 +1220,7 @@ export default function App() {
       {selectedVehicle && (
         <ListingDetailModal
           vehicle={selectedVehicle}
+          allVehicles={vehicles}
           carouselIntervalMs={theme.layout.carouselIntervalMs}
           buyerCurrency={buyerCurrency}
           exchangeRates={exchangeRates}
@@ -1189,6 +1230,8 @@ export default function App() {
           onClose={() => setSelectedVehicle(null)}
           onOpenDealerStorefront={handleOpenDealerStorefront}
           onOpenSmartCompare={handleOpenSmartCompare}
+          onCompareVehicles={handleCompareVehiclesDirect}
+          onSelectVehicle={(nextVehicle) => setSelectedVehicle(nextVehicle)}
         />
       )}
 

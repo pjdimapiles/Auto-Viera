@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Check,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { formatConvertedPrice } from '../data/initialData';
 import { CurrencyCode, PaymentGatewayConfig, VehicleListing } from '../types/marketplace';
+import { findSimilarVehicles, getEffectivePriceUsd } from '../utils/compareVehicles';
 import { AutoCarousel } from './AutoCarousel';
 import { CurrencyConverterButton } from './CurrencyConverterButton';
 import { PaymentPortalModal } from './PaymentPortalModal';
@@ -22,6 +23,7 @@ import { Walkaround360Player } from './Walkaround360Player';
 
 interface ListingDetailModalProps {
   vehicle: VehicleListing;
+  allVehicles?: VehicleListing[];
   carouselIntervalMs: number;
   buyerCurrency: CurrencyCode;
   exchangeRates: Record<CurrencyCode, number>;
@@ -31,10 +33,13 @@ interface ListingDetailModalProps {
   onClose: () => void;
   onOpenDealerStorefront: (dealerId: string) => void;
   onOpenSmartCompare?: (vehicle: VehicleListing) => void;
+  onCompareVehicles?: (vehiclesToCompare: VehicleListing[]) => void;
+  onSelectVehicle?: (vehicle: VehicleListing) => void;
 }
 
 export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
   vehicle,
+  allVehicles = [],
   carouselIntervalMs,
   buyerCurrency,
   exchangeRates,
@@ -44,10 +49,10 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
   onClose,
   onOpenDealerStorefront,
   onOpenSmartCompare,
+  onCompareVehicles,
+  onSelectVehicle,
 }) => {
   const [mediaMode, setMediaMode] = useState<'carousel' | 'video360'>('carousel');
-  const [downPaymentPct, setDownPaymentPct] = useState(20);
-  const [termMonths, setTermMonths] = useState(48);
   const [buyerName, setBuyerName] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
   const [buyerMessage, setBuyerMessage] = useState(
@@ -56,6 +61,14 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
   const [inquirySent, setInquirySent] = useState(false);
   const [depositModalOpen, setDepositModalOpen] = useState(false);
   const [depositPct, setDepositPct] = useState(5);
+
+  useEffect(() => {
+    setBuyerMessage(
+      `Hello, I am interested in the ${vehicle.title}. Is it still available for inspection?`
+    );
+    setInquirySent(false);
+    setMediaMode('carousel');
+  }, [vehicle.id, vehicle.title]);
 
   useEffect(() => {
     fetch('/api/payments/config')
@@ -79,14 +92,10 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
     : 0;
 
   const activePrice = hasDiscount ? vehicle.discountPrice! : vehicle.price;
-  const downPaymentAmount = Math.round((activePrice * downPaymentPct) / 100);
-  const principal = Math.max(activePrice - downPaymentAmount, 0);
-  const annualRate = 0.065;
-  const monthlyRate = annualRate / 12;
-  const estimatedMonthly = Math.round(
-    (principal * (monthlyRate * Math.pow(1 + monthlyRate, termMonths))) /
-      (Math.pow(1 + monthlyRate, termMonths) - 1)
-  );
+
+  const autoSuggestions = useMemo(() => {
+    return findSimilarVehicles([vehicle], allVehicles, [vehicle.id], 3);
+  }, [vehicle, allVehicles]);
 
   const handleInquirySubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -523,75 +532,6 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
               </div>
             </div>
 
-            {/* Interactive Monthly Payment Estimator */}
-            {activePrice > 0 && (
-              <div
-                className="border p-5 space-y-4"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-color)',
-                  borderRadius: 'var(--radius-card)',
-                }}
-              >
-                <div className="flex items-baseline justify-between gap-2">
-                  <h4 className="font-display text-sm" style={{ color: 'var(--text-primary)' }}>
-                    Financing Estimator
-                  </h4>
-                  <span className="tabular-nums text-base font-semibold" style={{ color: 'var(--accent)' }}>
-                    {formatConvertedPrice(estimatedMonthly, buyerCurrency, exchangeRates)}/mo
-                  </span>
-                </div>
-
-                <div className="space-y-3 text-xs">
-                  <div>
-                    <div className="flex justify-between mb-1" style={{ color: 'var(--text-muted)' }}>
-                      <span>Down Payment ({downPaymentPct}%)</span>
-                      <span className="tabular-nums font-medium" style={{ color: 'var(--text-primary)' }}>
-                        {formatConvertedPrice(downPaymentAmount, buyerCurrency, exchangeRates)}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={10}
-                      max={60}
-                      step={5}
-                      value={downPaymentPct}
-                      onChange={(e) => setDownPaymentPct(Number(e.target.value))}
-                      className="w-full cursor-pointer"
-                      style={{ accentColor: 'var(--accent)' }}
-                    />
-                  </div>
-
-                  <div>
-                    <span className="block mb-1.5" style={{ color: 'var(--text-muted)' }}>
-                      Loan Term
-                    </span>
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {[24, 36, 48, 60].map((months) => (
-                        <button
-                          key={months}
-                          type="button"
-                          onClick={() => setTermMonths(months)}
-                          className="py-1.5 text-xs font-medium tabular-nums border cursor-pointer"
-                          style={{
-                            backgroundColor:
-                              termMonths === months ? 'var(--accent)' : 'var(--bg-surface-alt)',
-                            color:
-                              termMonths === months ? 'var(--accent-fg)' : 'var(--text-primary)',
-                            borderColor:
-                              termMonths === months ? 'var(--accent)' : 'var(--border-color)',
-                            borderRadius: 'var(--radius-btn)',
-                          }}
-                        >
-                          {months} mo
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* Direct Seller Inquiry Form */}
             <div
               className="border p-5 space-y-4"
@@ -703,6 +643,168 @@ export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
             </div>
           </aside>
         </div>
+
+        {/* Automatic Same Make & Model / Similar Cars Comparison Strip */}
+        {autoSuggestions.length > 0 && (
+          <section
+            className="border-t px-5 py-6 sm:px-7 space-y-4"
+            style={{
+              backgroundColor: 'var(--bg-surface-alt)',
+              borderColor: 'var(--border-color)',
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg" style={{ color: 'var(--text-primary)' }}>
+                  Similar {vehicle.make} {vehicle.model} &amp; Matching Vehicles
+                </h3>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Automatically suggested from live classified inventory so you can compare specs and prices side by side in one click.
+                </p>
+              </div>
+
+              {onCompareVehicles && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onCompareVehicles([
+                      vehicle,
+                      ...autoSuggestions.slice(0, 2).map((s) => s.vehicle),
+                    ])
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                    borderRadius: 'var(--radius-btn)',
+                  }}
+                >
+                  <Scale className="h-3.5 w-3.5" />
+                  <span>
+                    Compare All {Math.min(3, 1 + autoSuggestions.length)} Side-by-Side
+                  </span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              {autoSuggestions.map((match) => {
+                const sug = match.vehicle;
+                const sugPrice = getEffectivePriceUsd(sug);
+                const priceDiffUsd =
+                  activePrice > 0 && sugPrice > 0 ? sugPrice - activePrice : 0;
+                const isSameModel =
+                  sug.make.toLowerCase() === vehicle.make.toLowerCase() &&
+                  sug.model.toLowerCase() === vehicle.model.toLowerCase();
+
+                return (
+                  <div
+                    key={sug.id}
+                    className="flex flex-col justify-between border overflow-hidden"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-color)',
+                      borderRadius: 'var(--radius-card)',
+                    }}
+                  >
+                    <div>
+                      <div className="relative aspect-[16/10] w-full overflow-hidden bg-black/5">
+                        <img
+                          src={sug.images[0]}
+                          alt={sug.title}
+                          className="h-full w-full object-cover"
+                        />
+                        <span
+                          className="absolute left-2.5 top-2.5 px-2 py-0.5 text-[10px] font-semibold"
+                          style={{
+                            backgroundColor: isSameModel ? 'var(--accent)' : 'rgba(17,24,39,0.82)',
+                            color: isSameModel ? 'var(--accent-fg)' : '#ffffff',
+                            borderRadius: 'var(--radius-btn)',
+                          }}
+                        >
+                          {match.reasons[0]}
+                        </span>
+                      </div>
+
+                      <div className="p-3.5 space-y-1.5">
+                        <p
+                          className="font-display text-sm font-semibold truncate"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {sug.title}
+                        </p>
+
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <span
+                            className="font-display text-base font-semibold tabular-nums"
+                            style={{ color: 'var(--accent)' }}
+                          >
+                            {sugPrice > 0
+                              ? formatConvertedPrice(sugPrice, buyerCurrency, exchangeRates)
+                              : 'Contact Seller'}
+                          </span>
+                          {priceDiffUsd !== 0 && (
+                            <span
+                              className="text-[11px] font-medium tabular-nums"
+                              style={{
+                                color: priceDiffUsd < 0 ? '#15803d' : 'var(--text-muted)',
+                              }}
+                            >
+                              {priceDiffUsd < 0
+                                ? `${formatConvertedPrice(Math.abs(priceDiffUsd), buyerCurrency, exchangeRates)} less`
+                                : `+${formatConvertedPrice(priceDiffUsd, buyerCurrency, exchangeRates)}`}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {sug.year} · {sug.mileage.toLocaleString()} {sug.mileageUnit} · {sug.city}, {sug.country}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div
+                      className="flex items-center gap-2 border-t p-3"
+                      style={{ borderColor: 'var(--border-color)' }}
+                    >
+                      {onCompareVehicles && (
+                        <button
+                          type="button"
+                          onClick={() => onCompareVehicles([vehicle, sug])}
+                          className="flex-1 inline-flex items-center justify-center gap-1 border px-2.5 py-1.5 text-xs font-semibold cursor-pointer hover:opacity-85"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-alt)',
+                            borderColor: 'var(--accent)',
+                            color: 'var(--accent)',
+                            borderRadius: 'var(--radius-btn)',
+                          }}
+                        >
+                          <Scale className="h-3 w-3" />
+                          <span>Compare</span>
+                        </button>
+                      )}
+                      {onSelectVehicle && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectVehicle(sug)}
+                          className="flex-1 border px-2.5 py-1.5 text-xs font-medium cursor-pointer hover:opacity-85"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: 'var(--border-color)',
+                            color: 'var(--text-primary)',
+                            borderRadius: 'var(--radius-btn)',
+                          }}
+                        >
+                          View Car
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </div>
 
       <PaymentPortalModal
