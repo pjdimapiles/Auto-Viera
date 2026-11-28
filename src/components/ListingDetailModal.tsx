@@ -1,0 +1,725 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Building2,
+  Check,
+  CreditCard,
+  Images,
+  MapPin,
+  Phone,
+  Scale,
+  Send,
+  ShieldCheck,
+  User,
+  Video,
+  X,
+} from 'lucide-react';
+import { formatConvertedPrice } from '../data/initialData';
+import { CurrencyCode, PaymentGatewayConfig, VehicleListing } from '../types/marketplace';
+import { AutoCarousel } from './AutoCarousel';
+import { CurrencyConverterButton } from './CurrencyConverterButton';
+import { PaymentPortalModal } from './PaymentPortalModal';
+import { Walkaround360Player } from './Walkaround360Player';
+
+interface ListingDetailModalProps {
+  vehicle: VehicleListing;
+  carouselIntervalMs: number;
+  buyerCurrency: CurrencyCode;
+  exchangeRates: Record<CurrencyCode, number>;
+  isLiveRate: boolean;
+  isCompared?: boolean;
+  onChangeCurrency: (next: CurrencyCode) => void;
+  onClose: () => void;
+  onOpenDealerStorefront: (dealerId: string) => void;
+  onOpenSmartCompare?: (vehicle: VehicleListing) => void;
+}
+
+export const ListingDetailModal: React.FC<ListingDetailModalProps> = ({
+  vehicle,
+  carouselIntervalMs,
+  buyerCurrency,
+  exchangeRates,
+  isLiveRate,
+  isCompared = false,
+  onChangeCurrency,
+  onClose,
+  onOpenDealerStorefront,
+  onOpenSmartCompare,
+}) => {
+  const [mediaMode, setMediaMode] = useState<'carousel' | 'video360'>('carousel');
+  const [downPaymentPct, setDownPaymentPct] = useState(20);
+  const [termMonths, setTermMonths] = useState(48);
+  const [buyerName, setBuyerName] = useState('');
+  const [buyerEmail, setBuyerEmail] = useState('');
+  const [buyerMessage, setBuyerMessage] = useState(
+    `Hello, I am interested in the ${vehicle.title}. Is it still available for inspection?`
+  );
+  const [inquirySent, setInquirySent] = useState(false);
+  const [depositModalOpen, setDepositModalOpen] = useState(false);
+  const [depositPct, setDepositPct] = useState(5);
+
+  useEffect(() => {
+    fetch('/api/payments/config')
+      .then((r) => r.json())
+      .then((d: { config?: PaymentGatewayConfig }) => {
+        if (d.config?.depositPct) setDepositPct(d.config.depositPct);
+      })
+      .catch(() => {
+        // default 5%
+      });
+  }, []);
+
+  const hasDiscount =
+    typeof vehicle.discountPrice === 'number' &&
+    vehicle.discountPrice > 0 &&
+    vehicle.price > 0 &&
+    vehicle.discountPrice < vehicle.price;
+
+  const savingsPct = hasDiscount
+    ? Math.max(1, Math.round(((vehicle.price - vehicle.discountPrice!) / vehicle.price) * 100))
+    : 0;
+
+  const activePrice = hasDiscount ? vehicle.discountPrice! : vehicle.price;
+  const downPaymentAmount = Math.round((activePrice * downPaymentPct) / 100);
+  const principal = Math.max(activePrice - downPaymentAmount, 0);
+  const annualRate = 0.065;
+  const monthlyRate = annualRate / 12;
+  const estimatedMonthly = Math.round(
+    (principal * (monthlyRate * Math.pow(1 + monthlyRate, termMonths))) /
+      (Math.pow(1 + monthlyRate, termMonths) - 1)
+  );
+
+  const handleInquirySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!buyerName.trim() || !buyerEmail.trim()) return;
+    setInquirySent(true);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/65 p-3 sm:p-6 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={vehicle.title}
+        className="relative my-4 w-full max-w-[1160px] overflow-hidden border shadow-2xl"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-color)',
+          borderRadius: 'var(--radius-card)',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top Modal Header */}
+        <div
+          className="flex items-center justify-between gap-4 border-b px-5 py-4 sm:px-7"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
+          <div className="min-w-0">
+            <div
+              className="flex flex-wrap items-center gap-2 text-xs"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {vehicle.stockNumber && (
+                <>
+                  <span className="font-mono">Stock #{vehicle.stockNumber}</span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
+              <span>{vehicle.condition}</span>
+              <span aria-hidden="true">·</span>
+              <span>{vehicle.bodyType}</span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="h-3.5 w-3.5" />
+                {vehicle.city}, {vehicle.country}
+              </span>
+            </div>
+            <h2
+              className="font-display truncate text-xl sm:text-2xl mt-0.5"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {vehicle.title}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenSmartCompare && (
+              <button
+                type="button"
+                onClick={() => onOpenSmartCompare(vehicle)}
+                className="inline-flex items-center gap-1.5 border px-3 py-2 text-xs font-medium cursor-pointer hover:opacity-85 whitespace-nowrap"
+                style={{
+                  backgroundColor: isCompared ? 'var(--accent)' : 'var(--bg-surface-alt)',
+                  borderColor: 'var(--border-color)',
+                  color: isCompared ? 'var(--accent-fg)' : 'var(--text-primary)',
+                  borderRadius: 'var(--radius-btn)',
+                }}
+              >
+                <Scale className="h-3.5 w-3.5" />
+                <span>Compare Similar Cars</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close vehicle details"
+              className="flex h-10 w-10 shrink-0 items-center justify-center border cursor-pointer transition-colors hover:opacity-80"
+              style={{
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-primary)',
+                borderRadius: 'var(--radius-btn)',
+              }}
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Main 2-Column Content */}
+        <div className="grid grid-cols-1 gap-8 p-5 sm:p-7 lg:grid-cols-12">
+          {/* Left Column: Media (Auto-Carousel + 360° Video) & Description */}
+          <div className="space-y-8 lg:col-span-7">
+            {/* Segmented Media Switcher */}
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div
+                  className="inline-flex items-center gap-1 p-1 border"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-alt)',
+                    borderColor: 'var(--border-color)',
+                    borderRadius: 'var(--radius-btn)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setMediaMode('carousel')}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+                    style={{
+                      backgroundColor: mediaMode === 'carousel' ? 'var(--bg-surface)' : 'transparent',
+                      color: mediaMode === 'carousel' ? 'var(--text-primary)' : 'var(--text-muted)',
+                      borderRadius: 'calc(var(--radius-btn) - 2px)',
+                    }}
+                  >
+                    <Images className="h-4 w-4" />
+                    <span>Photos Auto-Carousel ({vehicle.images.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMediaMode('video360')}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+                    style={{
+                      backgroundColor: mediaMode === 'video360' ? 'var(--bg-surface)' : 'transparent',
+                      color: mediaMode === 'video360' ? 'var(--text-primary)' : 'var(--text-muted)',
+                      borderRadius: 'calc(var(--radius-btn) - 2px)',
+                    }}
+                  >
+                    <Video className="h-4 w-4" />
+                    <span>360° Walkaround Video</span>
+                  </button>
+                </div>
+              </div>
+
+              {mediaMode === 'carousel' ? (
+                <AutoCarousel
+                  images={vehicle.images}
+                  title={vehicle.title}
+                  intervalMs={carouselIntervalMs}
+                />
+              ) : (
+                <Walkaround360Player
+                  videoUrl={vehicle.video360Url}
+                  label={vehicle.video360Label}
+                  fallbackImages={vehicle.images}
+                  vehicleTitle={vehicle.title}
+                />
+              )}
+            </div>
+
+            {/* Main Seller Description */}
+            <section
+              className="border-t pt-6 space-y-3"
+              style={{ borderColor: 'var(--border-color)' }}
+            >
+              <h3 className="font-display text-lg" style={{ color: 'var(--text-primary)' }}>
+                Vehicle Description
+              </h3>
+              <p className="text-sm leading-relaxed" style={{ color: 'var(--text-primary)' }}>
+                {vehicle.description}
+              </p>
+
+              {vehicle.highlights.length > 0 && (
+                <ul className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
+                  {vehicle.highlights.map((item, index) => (
+                    <li
+                      key={`${item}-${index}`}
+                      className="flex items-start gap-2 text-sm"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <Check
+                        className="mt-0.5 h-4 w-4 shrink-0"
+                        style={{ color: 'var(--accent)' }}
+                      />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {/* Technical Specifications Table */}
+            <section
+              className="border-t pt-6 space-y-4"
+              style={{ borderColor: 'var(--border-color)' }}
+            >
+              <h3 className="font-display text-lg" style={{ color: 'var(--text-primary)' }}>
+                Specifications
+              </h3>
+              <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3 text-sm">
+                {vehicle.stockNumber && (
+                  <div>
+                    <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      Stock Number
+                    </dt>
+                    <dd className="mt-0.5 font-mono font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {vehicle.stockNumber}
+                    </dd>
+                  </div>
+                )}
+                <div>
+                  <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Year & Make
+                  </dt>
+                  <dd className="mt-0.5 font-medium tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                    {vehicle.year} {vehicle.make}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Model & Trim
+                  </dt>
+                  <dd className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {vehicle.model}{vehicle.trim ? ` · ${vehicle.trim}` : ''}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Mileage
+                  </dt>
+                  <dd className="mt-0.5 font-medium tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                    {vehicle.mileage.toLocaleString()} {vehicle.mileageUnit}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Transmission
+                  </dt>
+                  <dd className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {vehicle.transmission}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Fuel Type
+                  </dt>
+                  <dd className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {vehicle.fuelType}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Drivetrain
+                  </dt>
+                  <dd className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {vehicle.drivetrain}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Exterior Color
+                  </dt>
+                  <dd className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {vehicle.exteriorColor}
+                  </dd>
+                </div>
+                {vehicle.runningCondition && (
+                  <div>
+                    <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      Running Condition
+                    </dt>
+                    <dd className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {vehicle.runningCondition}
+                    </dd>
+                  </div>
+                )}
+                <div>
+                  <dt className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Market Location
+                  </dt>
+                  <dd className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {vehicle.city}, {vehicle.country}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+          </div>
+
+          {/* Right Column: Contiguous Purchase, Seller & Inquiry Module */}
+          <aside className="space-y-6 lg:col-span-5">
+            {/* Price & Seller Summary */}
+            <div
+              className="border p-5 space-y-4"
+              style={{
+                backgroundColor: 'var(--bg-surface-alt)',
+                borderColor: 'var(--border-color)',
+                borderRadius: 'var(--radius-card)',
+              }}
+            >
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                        {buyerCurrency === 'USD'
+                          ? 'Listed Price (USD)'
+                          : `Converted Price (${buyerCurrency})`}
+                      </span>
+                      {hasDiscount && (
+                        <span
+                          className="px-2 py-0.5 text-[11px] font-semibold tabular-nums"
+                          style={{
+                            backgroundColor: '#15803d',
+                            color: '#ffffff',
+                            borderRadius: 'var(--radius-btn)',
+                          }}
+                        >
+                          Save {savingsPct}%
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-baseline gap-2.5 mt-0.5">
+                      <p
+                        className="font-display tabular-nums text-3xl"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {activePrice > 0
+                          ? formatConvertedPrice(activePrice, buyerCurrency, exchangeRates)
+                          : 'Price Upon Request'}
+                      </p>
+                      {hasDiscount && (
+                        <span
+                          className="text-sm line-through tabular-nums"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {formatConvertedPrice(vehicle.price, buyerCurrency, exchangeRates)}
+                        </span>
+                      )}
+                    </div>
+
+                    {buyerCurrency !== 'USD' && activePrice > 0 && (
+                      <p className="mt-0.5 text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        Base USD: {formatConvertedPrice(activePrice, 'USD', exchangeRates)}
+                      </p>
+                    )}
+                  </div>
+
+                  <CurrencyConverterButton
+                    currency={buyerCurrency}
+                    exchangeRates={exchangeRates}
+                    isLiveRate={isLiveRate}
+                    onChangeCurrency={onChangeCurrency}
+                  />
+                </div>
+              </div>
+
+              <div
+                className="border-t pt-4 space-y-2.5"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    {vehicle.sellerLogo ? (
+                      <img
+                        src={vehicle.sellerLogo}
+                        alt={`${vehicle.sellerName} logo`}
+                        className="h-9 w-9 shrink-0 rounded object-cover border"
+                        style={{ borderColor: 'var(--border-color)' }}
+                      />
+                    ) : vehicle.sellerType === 'Dealership' ? (
+                      <Building2 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                    ) : (
+                      <User className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                    )}
+                    <div>
+                      <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {vehicle.sellerName}
+                      </p>
+                      <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                        {vehicle.sellerType} · {vehicle.city}, {vehicle.country}
+                      </p>
+                    </div>
+                  </div>
+                  {vehicle.sellerType === 'Dealership' && (
+                    <span
+                      className="inline-flex items-center gap-1 text-xs font-medium"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      Verified
+                    </span>
+                  )}
+                </div>
+
+                <div
+                  className="flex items-center gap-2 text-xs tabular-nums"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <Phone className="h-3.5 w-3.5" />
+                  <span>{vehicle.sellerContact}</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDepositModalOpen(true)}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                    borderRadius: 'var(--radius-btn)',
+                  }}
+                >
+                  <CreditCard className="h-4 w-4" />
+                  <span>
+                    Reserve Vehicle ({depositPct}% Deposit ·{' '}
+                    {formatConvertedPrice(
+                      activePrice > 0 ? Math.max(250, Math.round((activePrice * depositPct) / 100)) : 500,
+                      buyerCurrency,
+                      exchangeRates
+                    )}
+                    ) via Wise / PayPal
+                  </span>
+                </button>
+
+                {vehicle.dealerId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenDealerStorefront(vehicle.dealerId!);
+                    }}
+                    className="w-full border py-2 px-3 text-xs font-medium cursor-pointer transition-colors hover:opacity-85"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-color)',
+                      color: 'var(--text-primary)',
+                      borderRadius: 'var(--radius-btn)',
+                    }}
+                  >
+                    Visit Dealer Showroom & All Inventory
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Interactive Monthly Payment Estimator */}
+            {activePrice > 0 && (
+              <div
+                className="border p-5 space-y-4"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-color)',
+                  borderRadius: 'var(--radius-card)',
+                }}
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <h4 className="font-display text-sm" style={{ color: 'var(--text-primary)' }}>
+                    Financing Estimator
+                  </h4>
+                  <span className="tabular-nums text-base font-semibold" style={{ color: 'var(--accent)' }}>
+                    {formatConvertedPrice(estimatedMonthly, buyerCurrency, exchangeRates)}/mo
+                  </span>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <div className="flex justify-between mb-1" style={{ color: 'var(--text-muted)' }}>
+                      <span>Down Payment ({downPaymentPct}%)</span>
+                      <span className="tabular-nums font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {formatConvertedPrice(downPaymentAmount, buyerCurrency, exchangeRates)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={60}
+                      step={5}
+                      value={downPaymentPct}
+                      onChange={(e) => setDownPaymentPct(Number(e.target.value))}
+                      className="w-full cursor-pointer"
+                      style={{ accentColor: 'var(--accent)' }}
+                    />
+                  </div>
+
+                  <div>
+                    <span className="block mb-1.5" style={{ color: 'var(--text-muted)' }}>
+                      Loan Term
+                    </span>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[24, 36, 48, 60].map((months) => (
+                        <button
+                          key={months}
+                          type="button"
+                          onClick={() => setTermMonths(months)}
+                          className="py-1.5 text-xs font-medium tabular-nums border cursor-pointer"
+                          style={{
+                            backgroundColor:
+                              termMonths === months ? 'var(--accent)' : 'var(--bg-surface-alt)',
+                            color:
+                              termMonths === months ? 'var(--accent-fg)' : 'var(--text-primary)',
+                            borderColor:
+                              termMonths === months ? 'var(--accent)' : 'var(--border-color)',
+                            borderRadius: 'var(--radius-btn)',
+                          }}
+                        >
+                          {months} mo
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Direct Seller Inquiry Form */}
+            <div
+              className="border p-5 space-y-4"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-color)',
+                borderRadius: 'var(--radius-card)',
+              }}
+            >
+              <h4 className="font-display text-base" style={{ color: 'var(--text-primary)' }}>
+                Contact Seller
+              </h4>
+
+              {inquirySent ? (
+                <div
+                  className="border p-4 space-y-2 text-sm"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-alt)',
+                    borderColor: 'var(--border-color)',
+                    borderRadius: 'var(--radius-btn)',
+                  }}
+                >
+                  <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    Inquiry Sent to {vehicle.sellerName}
+                  </p>
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Your contact details and inspection request for the {vehicle.title} have been logged.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setInquirySent(false)}
+                    className="text-xs font-medium underline cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    Send another message
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleInquirySubmit} className="space-y-3">
+                  <div>
+                    <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>
+                      Your Name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={buyerName}
+                      onChange={(e) => setBuyerName(e.target.value)}
+                      placeholder="Full name"
+                      className="w-full border px-3 py-2 text-sm"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-color)',
+                        color: 'var(--text-primary)',
+                        borderRadius: 'var(--radius-btn)',
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>
+                      Email or Phone / WhatsApp
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={buyerEmail}
+                      onChange={(e) => setBuyerEmail(e.target.value)}
+                      placeholder="you@example.com or +63 / +1..."
+                      className="w-full border px-3 py-2 text-sm"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-color)',
+                        color: 'var(--text-primary)',
+                        borderRadius: 'var(--radius-btn)',
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>
+                      Message
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={buyerMessage}
+                      onChange={(e) => setBuyerMessage(e.target.value)}
+                      className="w-full border px-3 py-2 text-sm"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-color)',
+                        color: 'var(--text-primary)',
+                        borderRadius: 'var(--radius-btn)',
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-medium cursor-pointer transition-opacity hover:opacity-95"
+                    style={{
+                      backgroundColor: 'var(--accent)',
+                      color: 'var(--accent-fg)',
+                      borderRadius: 'var(--radius-btn)',
+                    }}
+                  >
+                    <Send className="h-4 w-4" />
+                    <span>Request Availability & Inspection</span>
+                  </button>
+                </form>
+              )}
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <PaymentPortalModal
+        isOpen={depositModalOpen}
+        onClose={() => setDepositModalOpen(false)}
+        purpose="vehicle_deposit"
+        title={`Reserve ${vehicle.title}`}
+        subtitle={`${depositPct}% Refundable Reservation Deposit · Wise.com Primary + PayPal Fallback`}
+        estimatedAmountUsd={
+          activePrice > 0 ? Math.max(250, Math.round((activePrice * depositPct) / 100)) : 500
+        }
+        vehicleId={vehicle.id}
+        defaultName={buyerName}
+        defaultEmail={buyerEmail}
+        buyerCurrency={buyerCurrency}
+        exchangeRates={exchangeRates}
+      />
+    </div>
+  );
+};
